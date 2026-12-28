@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Tienda sobre Jerboa</title>
+<style>
+:root { color-scheme: light dark; --bg: light-dark(#f7f6f2, #171918); --card: light-dark(#fff, #212423); --ink: light-dark(#1d2321, #e9ece9);
+  --soft: light-dark(#5d6662, #a0aaa5); --line: light-dark(#dcdfd9, #353a38); --go: light-dark(#0b6b50, #58c79f); --onGo: light-dark(#fff, #10201a); --bad: light-dark(#b3261e, #ff9a8f); }
+* { box-sizing: border-box }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif }
+main { max-width: 1180px; margin: auto; padding: 28px 20px 60px; display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 36px }
+@media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr) } }
+h1 { font-size: 28px; margin: 0 } h2 { font-size: 19px; margin: 28px 0 10px } section:last-child > h2:first-child { margin-top: 6px }
+p { margin: 4px 0 } .soft { color: var(--soft); font-size: 14px }
+.products { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px }
+.card b { display: block } .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap }
+button { font: inherit; font-weight: 600; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--go); background: var(--go); color: var(--onGo); cursor: pointer }
+button.cut { background: none; border-color: var(--bad); color: var(--bad) } button:disabled { opacity: .45; cursor: default }
+input { font: inherit; width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: inherit }
+label { display: block; margin: 16px 0 }
+.machine { margin-bottom: 12px } .state { font-weight: 600; font-size: 14px } .up { color: var(--go) } .down { color: var(--bad) }
+code, pre { font: 12.5px/1.45 ui-monospace, monospace } pre { overflow: auto; max-height: 190px; margin: 8px 0 0 } summary { cursor: pointer; font-size: 14px; margin-top: 8px }
+table { width: 100%; border-collapse: collapse; font-size: 14px } td { padding: 7px 8px 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere }
+th { text-align: left; color: var(--soft); font-weight: 600; font-size: 13px; padding: 7px 8px 7px 0; border-bottom: 1px solid var(--line); background: var(--bg); position: sticky; top: 0 }
+.n { text-align: right; padding-right: 18px; font-variant-numeric: tabular-nums; white-space: nowrap } .scroll { max-height: 420px; overflow: auto; margin-top: 6px }
+#total { font-weight: 600 } #note { min-height: 24px } a { color: var(--go) }
+</style>
+<main>
+<section>
+  <h1>Tienda</h1>
+  <p class="soft" id="from">&nbsp;</p>
+  <label>Correo para la confirmación <input id="email" type="email" value="cliente@example.com"></label>
+  <div class="products" id="products"></div>
+  <p id="note" role="status"></p>
+  <h2>Pedidos</h2>
+  <p id="total"></p>
+  <table id="sums"><thead><tr><th>Producto</th><th class="n">Unidades</th><th class="n">Total</th><th class="n">Quedan</th></tr></thead><tbody id="products-sold"></tbody></table>
+  <details id="all" open><summary>Todos los pedidos</summary>
+  <div class="scroll" tabindex="0" role="region" aria-label="Todos los pedidos"><table><thead><tr><th>N.º</th><th>Producto</th><th class="n">Precio</th><th>Correo</th><th>Fecha</th></tr></thead><tbody id="orders"></tbody></table></div></details>
+</section>
+<section>
+  <h2>Máquinas</h2>
+  <p class="soft">Cada una es una imagen del registry de Jerboa con su propio kernel en WebAssembly. Córtale la corriente a una y vuelve a encenderla.</p>
+  <div id="machines"></div>
+</section>
+</main>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const api = async (path, body) => {
+  const r = await fetch("/api/" + path, body && { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error);
+  return data;
+};
+const euros = (c) => (c / 100).toLocaleString("es", { style: "currency", currency: "EUR" });
+let visits = "";
+
+async function shop() {
+  try {
+    const { products, from, ms } = await api("catalogue");
+    $("from").textContent = `Catálogo leído de ${from} en ${ms.toFixed(1)} ms${visits}`;
+    $("products").replaceChildren(...products.map((p) => el("div", { className: "card" }, el("b", { textContent: p.name }),
+      el("span", { className: "soft", textContent: p.stock ? `Quedan ${p.stock}` : "Agotado" }),
+      el("div", { className: "row" }, el("span", { textContent: euros(p.cents) }), el("button", { textContent: "Comprar", disabled: !p.stock, onclick: (e) => buy(p, e.target) })))));
+  } catch (e) { $("from").textContent = `Catálogo sin actualizar: ${e.message}`; }
+  try {
+    const { orders, products, count, cents } = await api("orders");
+    const cell = (text, className = "") => el("td", { textContent: text, className });
+    $("total").textContent = count ? `${count} ${count === 1 ? "pedido" : "pedidos"}, ${euros(cents)} en total` : "Todavía no hay pedidos.";
+    $("sums").hidden = $("all").hidden = !count;
+    $("products-sold").replaceChildren(...products.map((p) => el("tr", {}, cell(p.name), cell(p.units, "n"), cell(euros(p.cents), "n"), cell(p.stock, "n"))));
+    $("orders").replaceChildren(...orders.map((o) => el("tr", {}, cell(o.id), cell(o.name), cell(euros(o.cents), "n"), cell(o.email), cell(new Date(o.at).toLocaleString("es", { dateStyle: "short", timeStyle: "medium" })))));
+  } catch {}
+}
+async function buy(p, button) {
+  button.disabled = true;
+  try {
+    const o = await api("order", { product: p.id, email: $("email").value });
+    $("note").textContent = `Pedido #${o.id} guardado. ${o.mailed ? "Correo enviado a Mailpit." : "Mailpit está parado: sin correo."}`;
+  } catch (e) { $("note").textContent = `No se pudo comprar: ${e.message}.`; }
+  await shop();
+  button.disabled = false;
+}
+let shown = "";
+async function panel() {
+  let list;
+  try { list = await api("machines"); } catch { return; }
+  const now = JSON.stringify(list);
+  if (now === shown) return;
+  shown = now;
+  const open = new Set([...document.querySelectorAll("details[open]")].map((d) => d.dataset.name));
+  $("machines").replaceChildren(...list.map((m) => {
+    const on = m.state === "en marcha", off = m.state === "parada";
+    const act = async (e) => { e.target.disabled = true; await api("machine", { name: m.name, action: on ? "kill" : "start" }).catch(() => {}); await panel(); await shop(); };
+    const log = el("details", { open: open.has(m.name) }, el("summary", { textContent: "Consola" }), el("pre", { textContent: m.log || "Sin salida." }));
+    log.dataset.name = m.name;
+    const card = el("div", { className: "card machine" },
+      el("div", { className: "row", style: "margin:0" }, el("b", { textContent: m.image }), el("span", { className: "state " + (on ? "up" : "down"), textContent: on ? `En marcha, arrancó en ${m.ms} ms` : m.state[0].toUpperCase() + m.state.slice(1) })),
+      el("p", { className: "soft", textContent: `${m.does}. ${m.keeps}` }));
+    if (m.error) card.append(el("p", { className: "down", textContent: m.error }));
+    if (on) card.append(el("code", { textContent: Object.values(m.ports).join("  ") }));
+    const row = el("div", { className: "row" }, el("button", { className: on ? "cut" : "", textContent: on ? "Cortar corriente" : "Encender", disabled: !on && !off, onclick: act }));
+    if (on && m.ports["8025/tcp"]) row.append(el("a", { href: `http://${m.ports["8025/tcp"]}`, target: "_blank", textContent: "Abrir la bandeja" }));
+    card.append(row, log);
+    return card;
+  }));
+}
+await api("visit", {}).then((v) => (visits = `. Visita número ${v.visits}`), () => {});
+await Promise.all([shop(), panel()]);
+setInterval(panel, 1500);
+</script>
+</html>

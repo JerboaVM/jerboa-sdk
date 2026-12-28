@@ -1,0 +1,65 @@
+# Jerboa SDK (experimental)
+
+Runs the images of the [Jerboa](https://github.com/JerboaVM/jerboa) registry
+inside a Node program (24.20 or later), on
+[its kernel](https://github.com/JerboaVM/jerboa-kernel) built as WebAssembly.
+No daemon, no virtualization, nothing converted. Its API still changes, and
+there is no package to install yet.
+
+```js
+import { run } from "@jerboa/sdk";
+
+await using db = await run("jerboa/postgres", {
+  ports: [5432],                          // a free port of 127.0.0.1
+  env: { POSTGRES_PASSWORD: "secret" },
+  data: "./db",                           // kept for the next run
+});
+db.host; db.port;                         // "127.0.0.1", 53211
+// It stops by itself at the end of the block.
+```
+
+`src/index.mjs` documents every option of `run` and every member of a machine,
+`src/errors.mjs` how errors look: each is a `JerboaError` with a fixed `code`.
+
+- **ports** are needed unless the machine is on a network.
+- **network**: machines of one `new Network({ subnet })` reach each other by
+  `name`, over TCP and UDP. `outbound: true` lets one call the Internet; it
+  never lets anybody in, and a machine never reaches this computer.
+- **files**: `{ "/path": text or bytes, "/path": { from: "./folder" } }`,
+  copied into the machine's disk before it starts.
+- **data**: `{ "/path/in/the/machine": "./folder" }`. Only that directory is
+  kept, on a volume of its own, so another version of the image goes on with
+  it. For the images of `jerboa/` a folder is enough.
+- A tag means what it did the last time, for up to a day; the registry is
+  asked again behind. `name@sha256:...` pins an image.
+
+Limits: signatures of images are not checked, only digests; no browser; no
+IPv6; datagrams over 1472 bytes do not leave a network; `files` have to fit
+in what the image's disk has free.
+
+## Working on it
+
+```sh
+git clone --recurse-submodules --shallow-submodules https://github.com/JerboaVM/jerboa-sdk.git
+cd jerboa-sdk
+npm ci && npm run build       # needs rustup; the rest comes by itself
+npm run mirror                # a copy of the images the tests use, once
+npm test                      # real machines; or npm test -- NAME...
+npm run test:faults           # a registry that fails
+```
+
+`kernel/` is the kernel's repository at the commit the SDK works with. To
+move it, `git -C kernel fetch origin && git -C kernel checkout COMMIT`,
+build, run the tests and commit it.
+
+CI does the same on Linux, macOS and Windows and adds up the coverage of all
+of them (`scripts/coverage.mjs`). `scripts/coverage.json` is the least it
+accepts: it only goes up, to 100. `test/images.mjs` runs every image through
+the tests of its own repository, against the live registry, and `example/` is
+a shop on Postgres, Redis and Mailpit.
+
+## License
+
+Apache-2.0. The kernel is linked with
+[kwemu](https://github.com/pithings/unkernel), which is GPL-2.0-or-later: it
+is downloaded and built, unmodified, and is no part of this repository.
