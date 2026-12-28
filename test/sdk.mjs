@@ -191,7 +191,9 @@ const tests = {
       await Promise.all(Array.from({ length: 8 }, async (_, i) => assert.equal(String(await talk(address, command("SET", `p${i}`, part8), 5)), "+OK\r\n")));
       const together = performance.now() - began;
       console.log(`      8 connections of 8 MiB at once: ${together.toFixed(0)} ms`);
-      assert.ok(together < 3000, "large writes at once stall");
+      // 64 MiB against the 48 that went alone: one that stalls waits for
+      // seconds whatever the computer.
+      assert.ok(together < 3000 + 2 * into, "large writes at once stall");
     } finally {
       await vm.stop();
     }
