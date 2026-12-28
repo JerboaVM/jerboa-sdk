@@ -76,11 +76,14 @@ const last = seen.at(-1);
 const wrong = [];
 for (const key of ["files", "threads", "timers"]) if (last[key] > first[key]) wrong.push(`${key}: ${first[key]} at first, ${last[key]} now`);
 if (last.handles !== first.handles) wrong.push(`handles: ${first.handles} at first, ${last.handles} now`);
-// The least of each half: what is left when all that can be freed is.
-const half = seen.length >> 1;
+// The first quarter is still warming up: what counts is the second one
+// against the last, by what each has most of the time.
+const quarter = seen.length >> 2;
+const middle = (part) => part.sort((a, b) => a - b)[part.length >> 1];
 for (const [key, room] of [["rss", 64], ["heap", 4]]) {
-  const [before, after] = [seen.slice(0, half), seen.slice(half)].map((part) => Math.min(...part.map((s) => s[key])));
-  console.log(`      ${key}: at least ${before.toFixed(1)} MiB in the first half, ${after.toFixed(1)} in the second`);
+  const values = seen.map((s) => s[key]);
+  const [before, after] = [middle(values.slice(quarter, 2 * quarter)), middle(values.slice(-quarter))];
+  console.log(`      ${key}: ${before.toFixed(1)} MiB in the second quarter, ${after.toFixed(1)} in the last, ${(((after - before) / quarter / 2) * 1024).toFixed(0)} KiB more each round`);
   if (after > before + room) wrong.push(`${key} grows: ${before.toFixed(1)} MiB, then ${after.toFixed(1)}`);
 }
 console.log(wrong.length ? `FAIL  after ${n} rounds: ${wrong.join("; ")}` : `ok    ${n} rounds of three machines leave nothing`);
