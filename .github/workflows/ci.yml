@@ -57,8 +57,8 @@ jobs:
         run: npm audit --audit-level=high
       - name: JavaScript
         run: npm run lint
-      - name: This workflow
-        run: pipx run zizmor==1.29.0 --offline .github/workflows/ci.yml
+      - name: The workflows
+        run: pipx run zizmor==1.29.0 --offline .github/workflows
 
   kernel:
     runs-on: ubuntu-24.04
