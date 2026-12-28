@@ -66,7 +66,7 @@ const tests = {
   "an answer that does not come before the time given": async () => {
     const began = performance.now();
     await assert.rejects(start([{ path: "/packs/", wait: 60_000 }], { timeout: 2000 }), { code: "START_TIMEOUT" });
-    assert.ok(performance.now() - began < 10_000);
+    assert.ok(performance.now() - began < 5000);
   },
 };
 

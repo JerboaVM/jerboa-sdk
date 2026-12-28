@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import dgram from "node:dgram";
+import { Worker } from "node:worker_threads";
 
 import { JerboaError, Network, list, run } from "../src/index.mjs";
 import { Session } from "../src/postgres.mjs";
@@ -483,6 +484,34 @@ const tests = {
       throw new Error("the block's own");
     }, /the block's own/);
     assert.equal(vm.state, "stopped");
+  },
+
+  // Every thread ends by itself: ended from outside while it begins to
+  // decompress, Node 24 aborts the whole program.
+  async endings() {
+    const { terminate } = Worker.prototype;
+    let ended = 0;
+    Worker.prototype.terminate = function () {
+      ended++;
+      return terminate.call(this);
+    };
+    try {
+      const ports = [6379];
+      await (await run("redis", { ports })).stop();
+      await (await run("redis", { ports })).kill();
+      await fails(run("redis", { ports: [1], timeout: 500 }), "START_TIMEOUT");
+      await fails(run("there-is-no-such-image", { ports }), "IMAGE_NOT_FOUND");
+      // One that is not up yet, nor known to be.
+      const early = fails(run("redis", { ports, cache: temporary() }), "STOPPED");
+      while (!list().length) await new Promise((r) => setImmediate(r));
+      const began = performance.now();
+      await list()[0].kill();
+      await early;
+      assert.ok(performance.now() - began < 1500, "one that starts is ended at once");
+      assert.equal(ended, 0, "a thread was ended from outside");
+    } finally {
+      Worker.prototype.terminate = terminate;
+    }
   },
 
   runtimes() {
