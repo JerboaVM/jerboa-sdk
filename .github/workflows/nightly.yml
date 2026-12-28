@@ -1,0 +1,221 @@
+# What takes too long for every change, once a night: every version of every
+# image from the live registry, power cuts, hundreds of starts, an hour of
+# opening and closing machines, anything at all given to what reads things
+# from outside, and the Node to come. If something fails it opens an issue,
+# and closes it the night all of it passes.
+#
+# A pull request that changes these tests runs them too, for less time.
+name: nightly
+
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/actions/**
+      - .github/workflows/build.yml
+      - .github/workflows/nightly.yml
+      - test/fuzz.mjs
+      - test/images.mjs
+      - test/leaks.mjs
+      - test/power*.mjs
+      - test/random.mjs
+      - test/starts.mjs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+
+  images:
+    name: images (${{ matrix.part }}/6)
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: AitorConS/jerboa-images
+          path: .work/jerboa-images
+          persist-credentials: false
+      - uses: ./.github/actions/ready
+        with:
+          kernel: ${{ needs.build.outputs.kernel }}
+      - name: Each with the tests of its own repository
+        env:
+          PART: ${{ matrix.part }}
+        run: node test/images.mjs -j 3 --logs .work/logs --shard "$PART/6" .work/jerboa-images
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: images-${{ matrix.part }}
+          path: |
+            .work/logs/*.log
+            .work/logs/results.json
+          retention-days: 14
+
+  power:
+    name: power cuts (${{ matrix.engine }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [redis, postgres, mysql]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: ./.github/actions/ready
+        with:
+          kernel: ${{ needs.build.outputs.kernel }}
+      - name: Nothing it confirmed is missing
+        env:
+          ENGINE: ${{ matrix.engine }}
+          MINUTES: ${{ github.event_name == 'pull_request' && 3 || 25 }}
+          TMPDIR: ${{ runner.temp }}
+        run: node test/power.mjs "$ENGINE" "$MINUTES"
+      - name: Pack the volume, which is mostly holes
+        if: failure()
+        run: |
+          cd "$RUNNER_TEMP"
+          tar -S --zstd -cf "$GITHUB_WORKSPACE/volume.tar.zst" jerboa-power-*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: volume-${{ matrix.engine }}
+          path: volume.tar.zst
+          retention-days: 14
+
+  starts:
+    name: starts (${{ matrix.image }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [blackbox-exporter, coredns, nginx, postgres, qdrant, redis, traefik]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: ./.github/actions/ready
+        with:
+          kernel: ${{ needs.build.outputs.kernel }}
+          mirror: ${{ needs.build.outputs.mirror }}
+      - name: All of them serve
+        env:
+          IMAGE: ${{ matrix.image }}
+          TIMES: ${{ github.event_name == 'pull_request' && 60 || 500 }}
+        run: node test/run.mjs .work/mirror test/starts.mjs "$IMAGE" "$TIMES"
+
+  leaks:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: ./.github/actions/ready
+        with:
+          kernel: ${{ needs.build.outputs.kernel }}
+          mirror: ${{ needs.build.outputs.mirror }}
+      - name: What is closed leaves nothing
+        env:
+          MINUTES: ${{ github.event_name == 'pull_request' && 3 || 60 }}
+        run: node test/run.mjs .work/mirror test/leaks.mjs "$MINUTES"
+
+  fuzz:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: ./.github/actions/ready
+        with:
+          kernel: ${{ needs.build.outputs.kernel }}
+      - name: Anything at all
+        env:
+          MINUTES: ${{ github.event_name == 'pull_request' && 3 || 40 }}
+        run: node test/fuzz.mjs "$MINUTES"
+
+  next-node:
+    name: the Node to come
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - id: newest
+        name: Which one it is
+        run: |
+          version=$(curl -fsS --retry 3 https://nodejs.org/download/nightly/index.json |
+            jq -r '[.[] | select(.files | index("linux-x64"))][0].version')
+          [[ $version =~ ^v[0-9.]+-nightly[0-9a-f]+$ ]]
+          echo "version=${version#v}" >>"$GITHUB_OUTPUT"
+      - uses: ./.github/actions/ready
+        with:
+          node: ${{ steps.newest.outputs.version }}
+          kernel: ${{ needs.build.outputs.kernel }}
+          mirror: ${{ needs.build.outputs.mirror }}
+      - name: The SDK, with real machines
+        run: node test/run.mjs .work/mirror test/sdk.mjs
+      - name: A registry that fails
+        if: ${{ !cancelled() }}
+        run: node test/run.mjs .work/mirror test/faults.mjs
+
+  tell:
+    if: always() && github.event_name != 'pull_request'
+    needs: [build, images, power, starts, leaks, fuzz, next-node]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: An issue while something fails
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULTS: ${{ toJSON(needs) }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="The nightly tests fail"
+          open=$(gh issue list --state open --limit 100 --json number,title --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          wrong=$(jq -r 'to_entries | map(select(.value.result != "success") | "\(.key) (\(.value.result))") | join(", ")' <<<"$RESULTS")
+          if [ -n "$wrong" ]; then
+            text="Not passed: $wrong. $RUN"
+            if [ -n "$open" ]; then gh issue comment "$open" --body "$text"; else gh issue create --title "$title" --body "$text"; fi
+          elif [ -n "$open" ]; then
+            gh issue close "$open" --comment "All of it passes: $RUN"
+          fi

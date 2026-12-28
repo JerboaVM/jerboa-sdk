@@ -1,0 +1,94 @@
+# What the tests of ci.yml and nightly.yml start from: the kernel, built once,
+# and a copy of the images of the registry they use.
+#
+# Both go from job to job in the cache, and the kernel never as an artifact,
+# which anybody could download: the module links kwemu, which is GPL, and
+# nothing here publishes it.
+name: build
+
+on:
+  workflow_call:
+    outputs:
+      kernel:
+        description: The key of the kernel in the cache
+        value: ${{ jobs.kernel.outputs.key }}
+      mirror:
+        description: The key of the copy of the registry
+        value: ${{ jobs.mirror.outputs.key }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  TOOLCHAIN: nightly-2026-12-01
+
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - id: key
+        env:
+          SOURCES: ${{ hashFiles('scripts/build.sh', 'burrow/**', '.github/workflows/build.yml') }}
+        run: echo "key=kernel-$(git rev-parse HEAD:kernel)-$SOURCES" >>"$GITHUB_OUTPUT"
+      - id: built
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            kernel/target/wasm64-unknown-unknown/release/jkernel.wasm
+            burrow/target/wasm64-unknown-unknown/release/burrow_wasm.wasm
+          key: ${{ steps.key.outputs.key }}
+          enableCrossOsArchive: true
+      - name: The kernel, and the module that reads its disks
+        if: steps.built.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install "$TOOLCHAIN" --profile minimal -c rust-src -c clippy -c rustfmt
+          scripts/build.sh
+      - name: Format and Clippy of that module
+        if: steps.built.outputs.cache-hit != 'true'
+        working-directory: burrow
+        run: |
+          cargo "+$TOOLCHAIN" fmt --check
+          cargo "+$TOOLCHAIN" clippy --locked --release -Zbuild-std=std,panic_abort --target wasm64-unknown-unknown -- -D warnings
+      - name: Lock files untouched by the build
+        run: git diff --exit-code
+
+  mirror:
+    name: copy of the registry
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - id: key
+        env:
+          SOURCES: ${{ hashFiles('test/images.json', 'test/mirror.mjs') }}
+        run: echo "key=mirror-$SOURCES" >>"$GITHUB_OUTPUT"
+      - id: held
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .work/mirror
+          key: ${{ steps.key.outputs.key }}
+          enableCrossOsArchive: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: The images of images.json, from the live registry
+        if: steps.held.outputs.cache-hit != 'true'
+        run: node test/mirror.mjs fetch .work/mirror

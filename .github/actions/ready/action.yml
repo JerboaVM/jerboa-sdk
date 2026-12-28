@@ -1,0 +1,35 @@
+name: ready
+description: Node, the kernel and the copy of the registry that build.yml made
+inputs:
+  node:
+    description: The version of Node
+    default: "24"
+  kernel:
+    description: The key of the kernel in the cache
+    required: true
+  mirror:
+    description: The key of the copy of the registry, if it is needed
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: ${{ inputs.node }}
+        check-latest: true
+        package-manager-cache: false
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          kernel/target/wasm64-unknown-unknown/release/jkernel.wasm
+          burrow/target/wasm64-unknown-unknown/release/burrow_wasm.wasm
+        key: ${{ inputs.kernel }}
+        enableCrossOsArchive: true
+        fail-on-cache-miss: true
+    - if: inputs.mirror != ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .work/mirror
+        key: ${{ inputs.mirror }}
+        enableCrossOsArchive: true
+        fail-on-cache-miss: true

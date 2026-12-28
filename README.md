@@ -57,9 +57,20 @@ build, run the tests and commit it.
 
 CI does the same on Linux, macOS and Windows and on Bun, and adds up the coverage
 of all but the last (`scripts/coverage.mjs`). `scripts/coverage.json` is the least it
-accepts: it only goes up, to 100. `test/images.mjs` runs every image through
-the tests of its own repository, against the live registry, and `example/` is
-a shop on Postgres, Redis and Mailpit.
+accepts: it only goes up, to 100. `example/` is a shop on Postgres, Redis and
+Mailpit.
+
+Every night, for longer than a change can wait (`nightly.yml`):
+
+```sh
+node test/images.mjs ../jerboa-images      # every version of every image, from the live registry
+node test/power.mjs postgres 5             # power cuts while it writes, for 5 minutes
+node test/run.mjs .work/mirror test/starts.mjs traefik 500
+node test/run.mjs .work/mirror test/leaks.mjs 60
+node test/fuzz.mjs 10                      # anything at all, given to what reads things from outside
+```
+
+What fails says how to have it again: a seed, or the number of a case.
 
 ## License
 
