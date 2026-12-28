@@ -14,7 +14,7 @@ import dgram from "node:dgram";
 import { JerboaError, Network, list, run } from "../src/index.mjs";
 import { Session } from "../src/postgres.mjs";
 import { parseDisk, parseRef, resolve } from "../src/registry.mjs";
-import { mysqlInit, planInit, render, resolveValues } from "../src/settings.mjs";
+import { mysqlInit, parseSpec, planInit, render, resolveValues } from "../src/settings.mjs";
 import { advice, runtime, unzstd } from "../src/node.mjs";
 import { parseOptions } from "../src/options.mjs";
 
@@ -58,7 +58,7 @@ const tests = {
     });
     assert.equal(parseRef("localhost:5000/a/b:1.2").registry, "https://localhost:5000");
     assert.equal(parseRef("localhost:5000/a/b:1.2").tag, "1.2");
-    for (const bad of ["", "a/b/c/d", "../x", "A/b", "a:b/c d", "redis@sha256:12", "x:../y"])
+    for (const bad of ["", "a/b/c/d", "../x", "A/b", "a:b/c d", "redis@sha256:12", "x:../y", "/a/b", "../a/b", "a b/c/d", "a:99999/b/c"])
       assert.throws(() => parseRef(bad), undefined, bad);
     const disk = (chunks, diskSize) => ({
       toolset: { version: "jerboa-disk/1" },
@@ -68,9 +68,16 @@ const tests = {
     assert.deepEqual(parseDisk(disk(["zero:2"], 2 << 20)), [null, null]);
     assert.throws(() => parseDisk(disk(["zero:99999999999"], 2 << 20)));
     assert.throws(() => parseDisk(disk(["zero:1"], 2 << 20)));
+    for (const manifest of [undefined, "{", "null", "7", "{}", `{"chunkSize":${1 << 20}}`, `{"chunkSize":${1 << 20},"chunks":[null]}`])
+      assert.throws(() => parseDisk({ ...disk([], 1 << 20), manifest }), { code: "IMAGE_CORRUPT" }, manifest);
   },
 
   settings() {
+    const parse = (spec) => parseSpec(Buffer.from(typeof spec === "string" ? spec : JSON.stringify({ version: 1, ...spec })));
+    assert.deepEqual(parse({}), { version: 1, files: [], vars: {} });
+    assert.equal(parse({ init: { engine: "mysql" } }).init.engine, "mysql");
+    for (const bad of ["{", "null", "[]", { version: 2 }, { files: {} }, { files: [null] }, { files: ["/a/../b"] }, { vars: [] }, { vars: { "A-B": {} } }, '{"version":1,"vars":{"__proto__":{}}}', { vars: { A: null } }, { vars: { A: { default: 7 } } }, { vars: { A: { pattern: "(" } } }, { init: 7 }, { init: { engine: "constructor" } }])
+      assert.throws(() => parse(bad), { code: "IMAGE_CORRUPT" }, JSON.stringify(bad));
     const spec = { files: [], vars: { A: { default: "x" }, S: { secret: true }, P: { pattern: "[0-9]+|no", default: "1" } } };
     assert.equal(render("${A} $${A} ${B} $${B} $A", { A: "$&$1${A}" }), "$&$1${A} ${A} ${B} $${B} $A");
     const { values, program } = resolveValues(spec, { S: "hush", OTHER: "o", TWO: "a\nb" });
@@ -495,6 +502,7 @@ const tests = {
     for (const env of [{ "A=B": "hush" }, { A: { hush: 1 } }, ["hush"]]) bad({ ports, env });
     for (const files of [{ "etc/x": "" }, { "/a/../b": "" }, { "/": "" }, { "/.jerboa/x": "" }, { "/a": 7 }, { "/a": { from: 7 } }, { "/a": { from: "b", to: "c" } }]) bad({ ports, files });
     bad({ ports, data: "./x" }, "INVALID_OPTION", /not known to keep data/);
+    assert.equal(parseOptions({ ports, data: "./x" }, parseRef("mongodb")).data[0].path, "/data/db");
     bad({ ports, data: "./x" }, "INVALID_OPTION", /say which directory/, parseRef("me/thing"));
     bad({ ports, data: { "/d": { folder: "x", size: "20" } } }, "INVALID_OPTION", /no unit/);
     bad({ ports, data: { "/d": "./x" }, files: { "/d/f": "" } }, "INVALID_OPTION", /which data keeps/);

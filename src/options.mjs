@@ -15,6 +15,7 @@ const DATA = {
   gotify: "/app/data",
   loki: "/var/lib/loki",
   mailpit: "/data",
+  mongodb: "/data/db",
   mysql: "/var/lib/mysql",
   nats: "/data",
   ntfy: "/var/cache/ntfy",

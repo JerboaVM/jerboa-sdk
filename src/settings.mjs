@@ -19,17 +19,35 @@ const ENGINE = {
   mysql: ["MYSQL_ROOT_PASSWORD", "MYSQL_DATABASE", "MYSQL_USER", "MYSQL_PASSWORD"],
 };
 
+const isMap = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const isText = (value) => value === undefined || typeof value === "string";
+function isPattern(value) {
+  try {
+    return isText(value) && Boolean(new RegExp(`^(?:${value})$`));
+  } catch {
+    return false;
+  }
+}
+
 export function parseSpec(bytes) {
-  const spec = JSON.parse(new TextDecoder().decode(bytes));
-  if (spec.version !== 1) throw new JerboaError("IMAGE_CORRUPT", `the image's ${SPEC}: version ${spec.version} is not known`);
+  const corrupt = (why) => new JerboaError("IMAGE_CORRUPT", `the image's ${SPEC}: ${why}`);
+  let spec;
+  try {
+    spec = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {}
+  if (!isMap(spec)) throw corrupt("it is not a list of settings");
+  if (spec.version !== 1) throw corrupt(`version ${JSON.stringify(spec.version)} is not known`);
   spec.files ??= [];
   spec.vars ??= {};
-  if (spec.files.length > 64 || Object.keys(spec.vars).length > 128) throw new JerboaError("IMAGE_CORRUPT", `the image's ${SPEC}: too large`);
+  if (!Array.isArray(spec.files) || !isMap(spec.vars)) throw corrupt("bad files or variables");
+  if (spec.files.length > 64 || Object.keys(spec.vars).length > 128) throw corrupt("too large");
   for (const file of spec.files)
-    if (!file.startsWith("/") || file.split("/").includes("..") || file.startsWith(`${DIR}/`))
-      throw new JerboaError("IMAGE_CORRUPT", `the image's ${SPEC}: bad file ${file}`);
-  for (const name of Object.keys(spec.vars)) if (!NAME.test(name)) throw new JerboaError("IMAGE_CORRUPT", `the image's ${SPEC}: bad variable ${name}`);
-  if (spec.init && !ENGINE[spec.init.engine]) throw new JerboaError("IMAGE_CORRUPT", `the image's ${SPEC}: unknown engine ${spec.init.engine}`);
+    if (typeof file !== "string" || !file.startsWith("/") || file.split("/").includes("..") || file.startsWith(`${DIR}/`)) throw corrupt(`bad file ${JSON.stringify(file)}`);
+  for (const [name, rule] of Object.entries(spec.vars))
+    if (!NAME.test(name) || name === "__proto__" || !isMap(rule) || !isText(rule.default) || !isPattern(rule.pattern)) throw corrupt(`bad variable ${name}`);
+  const { init } = spec;
+  if (init && !(isMap(init) && typeof init.engine === "string" && Object.hasOwn(ENGINE, init.engine) && [init.user, init.password, init.database].every(isText)))
+    throw corrupt("it does not say how to start its database");
   return spec;
 }
 
