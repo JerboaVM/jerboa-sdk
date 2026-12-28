@@ -386,11 +386,18 @@ const tests = {
   // disk: the machine has to let it come. It hung about one time in twenty.
   async spinning() {
     let left = 60;
+    let slowest = 0;
     await Promise.all(
       Array.from({ length: 4 }, async () => {
-        while (left-- > 0) await (await run("traefik", { ports: [80], timeout: 10_000 })).kill();
+        while (left-- > 0) {
+          // One that hangs never comes: a slow computer has time to spare.
+          const vm = await run("traefik", { ports: [80], timeout: 60_000 });
+          slowest = Math.max(slowest, vm.bootMs);
+          await vm.kill();
+        }
       }),
     );
+    console.log(`      60 starts, four at once: the slowest in ${slowest} ms`);
   },
 
   // What a machine does holds neither this thread nor another machine.
