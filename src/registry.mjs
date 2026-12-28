@@ -14,6 +14,7 @@ export const PLATFORM = "linux/arm64";
 export const CHUNK = 1 << 20;
 
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
+const HOST = /^(?:[a-z0-9]+(?:[.-]+[a-z0-9]+)*|\[[0-9a-f:.]+\])(?::\d+)?$/i;
 const NAME = /^[a-z0-9]+(?:[._-]+[a-z0-9]+)*$/;
 const TAG = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 /** How long what a tag named is used: without asking the registry, and
@@ -23,6 +24,9 @@ const TAG_MS = 24 * 3600 * 1000;
 const DISK_MAX = 64 * 2 ** 30;
 
 const hex = (digest) => digest.slice(7);
+const isDigest = (value) => typeof value === "string" && DIGEST.test(value);
+const isMap = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const corrupt = (message, facts) => new JerboaError("IMAGE_CORRUPT", message, facts);
 
 export async function sha256(bytes) {
   const sum = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
@@ -50,7 +54,10 @@ export function parseRef(text) {
   const parts = rest.split("/");
   if (parts.length === 1) parts.unshift("jerboa");
   let registry = REGISTRY;
-  if (parts.length === 3) registry = `https://${parts.shift()}`;
+  if (parts.length === 3) {
+    registry = `https://${parts[0]}`;
+    if (!HOST.test(parts.shift()) || !URL.canParse(registry)) throw bad("does not start with the address of a registry");
+  }
   const [namespace, repository] = parts;
   if (parts.length !== 2 || !NAME.test(namespace) || !NAME.test(repository) || !TAG.test(tag))
     throw bad("is not an image name");
@@ -74,20 +81,25 @@ async function get(url, { headers = {}, want = 200, tries = 4 } = {}) {
   }
   throw last;
 }
-const json = (bytes) => JSON.parse(new TextDecoder().decode(bytes));
+/** An object in JSON; what is not one is `wrong()`. */
+function json(bytes, wrong) {
+  try {
+    const value = JSON.parse(typeof bytes === "string" ? bytes : new TextDecoder().decode(bytes));
+    if (isMap(value)) return value;
+  } catch {}
+  throw wrong();
+}
 /** What no digest names: a proxy or the page of a Wi-Fi may answer instead. */
 async function getJson(url, options) {
-  const bytes = await get(url, options);
-  try {
-    return json(bytes);
-  } catch {
-    throw new JerboaError("REGISTRY_UNAVAILABLE", `something that is not the registry answers at ${url}: a proxy, or a network to sign in to`, { url });
-  }
+  return json(
+    await get(url, options),
+    () => new JerboaError("REGISTRY_UNAVAILABLE", `something that is not the registry answers at ${url}: a proxy, or a network to sign in to`, { url }),
+  );
 }
 
 async function named(url, digest) {
   const bytes = await get(url);
-  if ((await sha256(bytes)) !== digest) throw new JerboaError("IMAGE_CORRUPT", `${url}: not what its digest says`, { url });
+  if ((await sha256(bytes)) !== digest) throw corrupt(`${url}: not what its digest says`, { url });
   return bytes;
 }
 
@@ -96,21 +108,22 @@ export function parseDisk(recipe) {
   if (recipe.toolset?.version !== "jerboa-disk/1")
     throw new JerboaError("IMAGE_PLATFORM", "the image is for Jerboa's old kernel: use a newer version of it");
   const size = recipe.diskSize;
-  if (!Number.isSafeInteger(size) || size <= 0 || size > DISK_MAX) throw new JerboaError("IMAGE_CORRUPT", "the image's recipe: bad disk size");
-  const manifest = JSON.parse(recipe.manifest);
-  if (manifest.chunkSize !== CHUNK) throw new JerboaError("IMAGE_CORRUPT", "the image's recipe: unknown chunk size");
+  if (!Number.isSafeInteger(size) || size <= 0 || size > DISK_MAX) throw corrupt("the image's recipe: bad disk size");
+  const manifest = json(String(recipe.manifest), () => corrupt("the image's recipe: it does not say what the disk holds"));
+  if (manifest.chunkSize !== CHUNK) throw corrupt("the image's recipe: unknown chunk size");
+  if (!Array.isArray(manifest.chunks)) throw corrupt("the image's recipe: no list of chunks");
   const total = Math.ceil(size / CHUNK);
   const chunks = [];
   for (const entry of manifest.chunks) {
     const zeros = /^zero:([1-9][0-9]*)$/.exec(entry);
     if (zeros) {
       const n = Number(zeros[1]);
-      if (n > total - chunks.length) throw new JerboaError("IMAGE_CORRUPT", "the image's recipe: more chunks than the disk has");
+      if (n > total - chunks.length) throw corrupt("the image's recipe: more chunks than the disk has");
       for (let i = 0; i < n; i++) chunks.push(null);
-    } else if (DIGEST.test(entry)) chunks.push(entry);
-    else throw new JerboaError("IMAGE_CORRUPT", "the image's recipe: bad chunk");
+    } else if (isDigest(entry)) chunks.push(entry);
+    else throw corrupt("the image's recipe: bad chunk");
   }
-  if (chunks.length !== total) throw new JerboaError("IMAGE_CORRUPT", "the image's recipe: the chunks do not make the disk");
+  if (chunks.length !== total) throw corrupt("the image's recipe: the chunks do not make the disk");
   return chunks;
 }
 
@@ -121,6 +134,7 @@ export function parseDisk(recipe) {
  */
 export async function resolve(text, { cache, unzstd }) {
   const ref = parseRef(text);
+  const nonsense = (what) => () => corrupt(`${text}: the registry gave ${what}`, { image: text });
   const kept = async (key, load) => {
     const held = await cache.get(key);
     if (held) return held;
@@ -142,15 +156,17 @@ export async function resolve(text, { cache, unzstd }) {
       const named = await getJson((await base(options)) + path, options);
       let digest = named.recipe;
       if (named.index) {
-        const index = json(await kept(hex(named.index), async () => namedAt(`/indexes/${hex(named.index)}.json`, named.index)));
-        digest = index.manifests.find((m) => m.platform === PLATFORM)?.digest;
+        if (!isDigest(named.index)) throw nonsense("a bad digest")();
+        const index = json(await kept(hex(named.index), async () => namedAt(`/indexes/${hex(named.index)}.json`, named.index)), nonsense("a bad index"));
+        if (!Array.isArray(index.manifests)) throw nonsense("an index with nothing in it")();
+        digest = index.manifests.find((m) => m?.platform === PLATFORM)?.digest;
         if (!digest) throw new JerboaError("IMAGE_PLATFORM", `${text} is not published for ${PLATFORM}`, { image: text });
       }
-      if (!DIGEST.test(digest)) throw new JerboaError("IMAGE_CORRUPT", `${text}: the registry gave a bad digest`, { image: text });
+      if (!isDigest(digest)) throw nonsense("a bad digest")();
       await cache.put(key, new TextEncoder().encode(JSON.stringify({ digest, at: Date.now() })));
       return digest;
     };
-    const held = await cache.get(key).then((bytes) => bytes && json(bytes));
+    const held = await cache.get(key).then((bytes) => bytes && JSON.parse(new TextDecoder().decode(bytes)));
     const age = held ? Date.now() - held.at : Infinity;
     if (age >= 0 && age < TAG_MS) {
       digest = held.digest;
@@ -178,6 +194,7 @@ export async function resolve(text, { cache, unzstd }) {
         throw error.status === 404 ? missing() : error;
       }),
     ),
+    nonsense("a bad recipe"),
   );
   if (recipe.platform !== PLATFORM) throw new JerboaError("IMAGE_PLATFORM", `${text} is for ${recipe.platform}, not ${PLATFORM}`, { image: text });
   const chunks = parseDisk(recipe);
@@ -189,20 +206,20 @@ export async function resolve(text, { cache, unzstd }) {
       throw error;
     }));
   const download = async (name, length) => {
-    const at = (await locations())[name];
-    if (!at || !DIGEST.test(at.pack) || !(at.offset >= 0) || !(at.length > 0) || at.length > 2 * CHUNK)
-      throw new JerboaError("IMAGE_CORRUPT", `${text}: the registry does not say where part ${name} is`, { image: text });
+    const at = (await locations())?.[name];
+    if (!isDigest(at?.pack) || !Number.isSafeInteger(at.offset) || at.offset < 0 || !Number.isSafeInteger(at.length) || at.length <= 0 || at.length > 2 * CHUNK)
+      throw corrupt(`${text}: the registry does not say where part ${name} is`, { image: text });
     const range = { Range: `bytes=${at.offset}-${at.offset + at.length - 1}` };
     const packed = await get(`${await base()}/packs/${hex(at.pack)}`, { headers: range, want: 206 });
     const bytes = await unzstd(packed, length).catch(() => undefined);
     if (bytes?.length !== length || (await sha256(bytes)) !== name)
-      throw new JerboaError("IMAGE_CORRUPT", `${text}: part ${name} is not what its digest says`, { image: text });
+      throw corrupt(`${text}: part ${name} is not what its digest says`, { image: text });
     return bytes;
   };
   return {
     ref,
     digest,
-    config: recipe.config ?? {},
+    config: isMap(recipe.config) ? recipe.config : {},
     size: recipe.diskSize,
     diskDigest: recipe.diskDigest,
     chunks,
