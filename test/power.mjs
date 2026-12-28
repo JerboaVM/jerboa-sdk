@@ -26,6 +26,8 @@ import { random } from "./random.mjs";
 const BLOCK = 4096;
 const PASSWORD = "power";
 const LANES = 4;
+/** Writes to a volume before another one takes its place: they fit in memory. */
+const ENOUGH = 40_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const at = (address) => ({ host: address.split(":")[0], port: Number(address.split(":")[1]) });
 
@@ -93,7 +95,7 @@ const engines = {
   redis: {
     port: 6379,
     options: (folder) => ({
-      files: { "/etc/redis/redis.conf": 'bind 0.0.0.0\nprotected-mode no\nsave ""\ndir /data\nappendonly yes\nappendfsync always\n' },
+      files: { "/etc/redis/redis.conf": 'bind 0.0.0.0\nprotected-mode no\nsave ""\ndir /data\nappendonly yes\nappendfsync always\nauto-aof-rewrite-percentage 0\n' },
       data: { "/data": folder },
     }),
     connect: redis,
@@ -165,10 +167,17 @@ if (!engine) {
 const minutes = Number(rest[0] ?? 1);
 const seed = Number(rest[1] ?? Date.now() % 2 ** 31);
 const { below, chance } = random(seed);
-const folder = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "jerboa-power-")), "data");
-const disk = path.join(folder, "disk");
-const undo = path.join(folder, ".undo");
-console.log(`${what}, seed ${seed}, in ${folder}`);
+let folder;
+let disk;
+let undo;
+function another() {
+  if (folder) fs.rmSync(path.dirname(folder), { recursive: true, force: true });
+  folder = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "jerboa-power-")), "data");
+  disk = path.join(folder, "disk");
+  undo = path.join(folder, ".undo");
+}
+another();
+console.log(`${what}, seed ${seed}`);
 
 function start() {
   const preload = pathToFileURL(path.join(import.meta.dirname, "power-disk.mjs")).href;
@@ -184,7 +193,7 @@ function start() {
     }),
   ]);
   address.catch(() => {});
-  return { address, cut: async () => (child.kill("SIGKILL"), ended) };
+  return { address, said: () => said, cut: async () => (child.kill("SIGKILL"), ended) };
 }
 
 /** Takes from the disk what a power cut could have. Resolves with how many blocks. */
@@ -223,6 +232,8 @@ const confirmed = Array(LANES).fill(0);
 let cuts = 0;
 let early = 0;
 let lost = 0;
+let volumes = 1;
+let total = 0;
 const until = Date.now() + minutes * 60_000;
 try {
   for (let round = 0; ; round++) {
@@ -241,9 +252,16 @@ try {
     await engine.prepare(lanes[0]);
     const wrong = (await Promise.all(lanes.map((c, lane) => engine.check(c, lane, confirmed[lane])))).map((w, lane) => w && `lane ${lane}, ${confirmed[lane]} confirmed: ${w}`).filter(Boolean);
     if (wrong.length) throw new Error(`lost after cut ${cuts + early}: ${wrong.join("; ")}`);
-    if (last) {
+    const whole = confirmed.reduce((a, b) => a + b);
+    if (last || whole > ENOUGH) {
+      total += whole;
       await machine.cut();
-      break;
+      for (const c of lanes) c.close();
+      if (last) break;
+      another();
+      volumes++;
+      confirmed.fill(0);
+      continue;
     }
     let cutting = false;
     const writers = lanes.map(async (c, lane) => {
@@ -253,7 +271,7 @@ try {
           confirmed[lane]++;
         }
       } catch (error) {
-        if (!cutting) throw error;
+        if (!cutting) throw new Error(`the machine did not go on: ${error.message}\n${machine.said()}`);
       }
     });
     await Promise.race([sleep(100 + below(4000)), ...writers]);
@@ -264,9 +282,8 @@ try {
     cuts++;
     lost += lose();
   }
-  const total = confirmed.reduce((a, b) => a + b);
   if (!total) throw new Error("nothing was written: the test proves nothing");
-  console.log(`ok    ${cuts} cuts while it wrote and ${early} while it started; ${lost} blocks lost; ${total} writes confirmed, all there`);
+  console.log(`ok    ${cuts} cuts while it wrote and ${early} while it started; ${lost} blocks lost; ${total} writes confirmed on ${volumes} volumes, all there`);
   fs.rmSync(path.dirname(folder), { recursive: true, force: true });
   process.exit(0);
 } catch (error) {
