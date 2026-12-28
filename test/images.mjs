@@ -29,7 +29,7 @@ while (argv[0]?.startsWith("-")) {
   const flag = argv.shift();
   if (flag === "-j") jobs = Number(argv.shift());
   else if (flag === "--shard") shard = argv.shift().split("/").map(Number);
-  else if (flag === "--logs") logs = argv.shift();
+  else if (flag === "--logs") logs = path.resolve(argv.shift());
   else throw new Error(`${flag} is not an option`);
 }
 const repo = path.resolve(argv.shift());
