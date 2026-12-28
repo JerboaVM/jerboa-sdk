@@ -131,9 +131,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
         node: ["24", "26"]
         include:
+          # Two systems, which are also two queues: GitHub has few of each.
+          - os: macos-15
+            node: "24"
+          - os: macos-26
+            node: "26"
           - os: ubuntu-24.04
             node: "24.20.0" # the oldest it works with
     runs-on: ${{ matrix.os }}
