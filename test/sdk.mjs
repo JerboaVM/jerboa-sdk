@@ -16,6 +16,7 @@ import { Session } from "../src/postgres.mjs";
 import { parseDisk, parseRef, resolve } from "../src/registry.mjs";
 import { mysqlInit, parseSpec, planInit, render, resolveValues } from "../src/settings.mjs";
 import { advice, runtime, unzstd } from "../src/node.mjs";
+import { Router } from "../kernel/wasm/net.mjs";
 import { parseOptions } from "../src/options.mjs";
 
 const split = (address) => {
@@ -256,6 +257,17 @@ const tests = {
     assert.throws(() => network.add("one-more", () => thread), { code: "NETWORK_FULL" });
     members[3].leave();
     assert.equal(network.add("again", () => thread).addr, "192.168.7.23");
+  },
+
+  // A machine's frame may be anything: its TCP options end where they like.
+  frames() {
+    const sent = [];
+    const members = new Map();
+    const router = new Router({ network: { addr: "10.0.2.4", members, find() {} }, deliver: (frame) => sent.push(frame) });
+    const machine = new Router({ network: { addr: "10.0.2.2", members, find() {} }, deliver: (frame) => router.receive(frame) });
+    for (const options of [[1, 1, 1, 2], [1, 1, 1, 3], [1, 1, 2, 4], [1, 1, 3, 3], [2, 40, 5, 180], [2, 4, 5, 180]])
+      machine.tcp({ addr: [10, 0, 2, 4], port: 80 }, 9, 2, 1, 0, 1000, undefined, options);
+    assert.equal(sent.length, 6, "each is answered");
   },
 
   // Datagrams from this computer, between machines and to the Internet: a
