@@ -15,7 +15,7 @@ import { JerboaError, Network, list, run } from "../src/index.mjs";
 import { Session } from "../src/postgres.mjs";
 import { parseDisk, parseRef, resolve } from "../src/registry.mjs";
 import { mysqlInit, planInit, render, resolveValues } from "../src/settings.mjs";
-import { unzstd } from "../src/node.mjs";
+import { advice, runtime, unzstd } from "../src/node.mjs";
 import { parseOptions } from "../src/options.mjs";
 
 const split = (address) => {
@@ -462,6 +462,13 @@ const tests = {
       throw new Error("the block's own");
     }, /the block's own/);
     assert.equal(vm.state, "stopped");
+  },
+
+  runtimes() {
+    assert.equal(runtime({ node: "24.20.0" }), "Node 24.20.0");
+    assert.equal(runtime({ node: "24.3.0", bun: "1.5.0" }), "Bun 1.5.0");
+    assert.match(advice({ node: "22.0.0" }), /Node 24.20/);
+    assert.match(advice({ node: "24.3.0", bun: "1.5.0" }), /BUN_JSC_useWasmMemory64=1/);
   },
 
   // What is wrong with the options is told before anything starts.

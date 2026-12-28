@@ -25,6 +25,12 @@ if (isMainThread && process.versions.node.startsWith("24.")) v8.setFlagsFromStri
 const unzstdBytes = zlib.zstdDecompress && promisify(zlib.zstdDecompress);
 
 export { compileProgram, internet };
+
+/** Which engine this is, and what to do if it lacks what the kernel needs. */
+export const runtime = (versions = process.versions) => (versions.bun ? `Bun ${versions.bun}` : `Node ${versions.node}`);
+export const advice = (versions = process.versions) =>
+  versions.bun ? "use Bun 1.5 or later, started with BUN_JSC_useWasmMemory64=1 in its environment" : "use Node 24.20 or later";
+
 export const files = {
   kernel: () => fs.promises.readFile(KERNEL),
   burrow: () => fs.promises.readFile(path.join(here, "../burrow/target/wasm64-unknown-unknown/release/burrow_wasm.wasm")),
