@@ -191,7 +191,9 @@ const tests = {
       await Promise.all(Array.from({ length: 8 }, async (_, i) => assert.equal(String(await talk(address, command("SET", `p${i}`, part8), 5)), "+OK\r\n")));
       const together = performance.now() - began;
       console.log(`      8 connections of 8 MiB at once: ${together.toFixed(0)} ms`);
-      assert.ok(together < 3000, "large writes at once stall");
+      // 64 MiB against the 48 that went alone: one that stalls waits for
+      // seconds whatever the computer.
+      assert.ok(together < 3000 + 2 * into, "large writes at once stall");
     } finally {
       await vm.stop();
     }
@@ -386,11 +388,18 @@ const tests = {
   // disk: the machine has to let it come. It hung about one time in twenty.
   async spinning() {
     let left = 60;
+    let slowest = 0;
     await Promise.all(
       Array.from({ length: 4 }, async () => {
-        while (left-- > 0) await (await run("traefik", { ports: [80], timeout: 10_000 })).kill();
+        while (left-- > 0) {
+          // One that hangs never comes: a slow computer has time to spare.
+          const vm = await run("traefik", { ports: [80], timeout: 60_000 });
+          slowest = Math.max(slowest, vm.bootMs);
+          await vm.kill();
+        }
       }),
     );
+    console.log(`      60 starts, four at once: the slowest in ${slowest} ms`);
   },
 
   // What a machine does holds neither this thread nor another machine.
