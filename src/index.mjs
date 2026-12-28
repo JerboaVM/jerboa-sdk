@@ -258,7 +258,7 @@ export async function run(image, options = {}) {
   const parsed = parseOptions(options, ref);
   const lacks = missing();
   if (lacks.length)
-    throw new JerboaError("UNSUPPORTED_RUNTIME", `this JavaScript engine lacks ${lacks.join(" and ")}: use Node 24.20 or later`, { runtime: process.version });
+    throw new JerboaError("UNSUPPORTED_RUNTIME", `${platform.runtime()} lacks ${lacks.join(" and ")}: ${platform.advice()}`, { runtime: platform.runtime() });
   const { network = new Network() } = options;
   if (!(network instanceof Network)) throw new JerboaError("INVALID_OPTION", "network: a Network, as new Network()", { option: "network" });
   return Machine.start({ ...ref, text: image }, { ...options, network }, parsed, await modules());

@@ -33,6 +33,9 @@ db.host; db.port;                         // "127.0.0.1", 53211
 - A tag means what it did the last time, for up to a day; the registry is
   asked again behind. `name@sha256:...` pins an image.
 
+It also runs on Bun 1.5, as an experiment, if Bun is started with
+`BUN_JSC_useWasmMemory64=1` in its environment.
+
 Limits: signatures of images are not checked, only digests; no browser; no
 IPv6; datagrams over 1472 bytes do not leave a network; `files` have to fit
 in what the image's disk has free.
@@ -52,8 +55,8 @@ npm run test:faults           # a registry that fails
 move it, `git -C kernel fetch origin && git -C kernel checkout COMMIT`,
 build, run the tests and commit it.
 
-CI does the same on Linux, macOS and Windows and adds up the coverage of all
-of them (`scripts/coverage.mjs`). `scripts/coverage.json` is the least it
+CI does the same on Linux, macOS and Windows and on Bun, and adds up the coverage
+of all but the last (`scripts/coverage.mjs`). `scripts/coverage.json` is the least it
 accepts: it only goes up, to 100. `test/images.mjs` runs every image through
 the tests of its own repository, against the live registry, and `example/` is
 a shop on Postgres, Redis and Mailpit.

@@ -21,7 +21,9 @@ if (!file || !fs.existsSync(dir)) {
 }
 const mirror = await serve(path.resolve(dir));
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "jerboa-home-"));
-const child = spawn(process.execPath, ["--import", pathToFileURL(path.join(import.meta.dirname, "preload.mjs")).href, file, ...rest], {
+// On Windows Node only takes a URL here, and Bun only a path.
+const preload = path.join(import.meta.dirname, "preload.mjs");
+const child = spawn(process.execPath, ["--import", process.versions.bun ? preload : pathToFileURL(preload).href, file, ...rest], {
   stdio: "inherit",
   env: { ...process.env, JERBOA_MIRROR: mirror.url, HOME: home, USERPROFILE: home },
 });
