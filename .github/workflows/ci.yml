@@ -1,0 +1,245 @@
+# On every push and pull request: Linux, macOS and
+# Windows, from the oldest Node it works with to the newest, against a copy
+# of the registry that also fails on purpose, and the coverage of all of
+# them as one. `passed` is the check to require: it passes if all the others did.
+#
+# The kernel is built once. It goes from job to job in the cache and not as
+# an artifact, which anybody could download: the module links kwemu, which
+# is GPL, and nothing here publishes it.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  TOOLCHAIN: nightly-2026-12-01
+
+jobs:
+  style:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          check-latest: true
+          package-manager-cache: false
+      - name: Commits
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            BASE=$(git rev-parse HEAD~1)
+          fi
+          scripts/check-commits.sh "$BASE" HEAD
+      - name: The tools, as their lock file says
+        run: npm ci --ignore-scripts
+      - name: Known vulnerabilities of the tools
+        run: npm audit --audit-level=high
+      - name: JavaScript
+        run: npm run lint
+      - name: This workflow
+        run: pipx run zizmor==1.29.0 --offline .github/workflows/ci.yml
+
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - id: key
+        env:
+          SOURCES: ${{ hashFiles('scripts/build.sh', 'burrow/**', '.github/workflows/ci.yml') }}
+        run: echo "key=kernel-$(git rev-parse HEAD:kernel)-$SOURCES" >>"$GITHUB_OUTPUT"
+      - id: built
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            kernel/target/wasm64-unknown-unknown/release/jkernel.wasm
+            burrow/target/wasm64-unknown-unknown/release/burrow_wasm.wasm
+          key: ${{ steps.key.outputs.key }}
+          enableCrossOsArchive: true
+      - name: The kernel, and the module that reads its disks
+        if: steps.built.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install "$TOOLCHAIN" --profile minimal -c rust-src -c clippy -c rustfmt
+          scripts/build.sh
+      - name: Format and Clippy of that module
+        if: steps.built.outputs.cache-hit != 'true'
+        working-directory: burrow
+        run: |
+          cargo "+$TOOLCHAIN" fmt --check
+          cargo "+$TOOLCHAIN" clippy --locked --release -Zbuild-std=std,panic_abort --target wasm64-unknown-unknown -- -D warnings
+      - name: Lock files untouched by the build
+        run: git diff --exit-code
+
+  mirror:
+    name: copy of the registry
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - id: key
+        env:
+          SOURCES: ${{ hashFiles('test/images.json', 'test/mirror.mjs') }}
+        run: echo "key=mirror-$SOURCES" >>"$GITHUB_OUTPUT"
+      - id: held
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .work/mirror
+          key: ${{ steps.key.outputs.key }}
+          enableCrossOsArchive: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: The images of images.json, from the live registry
+        if: steps.held.outputs.cache-hit != 'true'
+        run: node test/mirror.mjs fetch .work/mirror
+
+  test:
+    name: test (${{ matrix.os }}, Node ${{ matrix.node }})
+    needs: [kernel, mirror]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
+        node: ["24", "26"]
+        include:
+          - os: ubuntu-24.04
+            node: "24.20.0" # the oldest it works with
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          check-latest: true
+          package-manager-cache: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            kernel/target/wasm64-unknown-unknown/release/jkernel.wasm
+            burrow/target/wasm64-unknown-unknown/release/burrow_wasm.wasm
+          key: ${{ needs.kernel.outputs.key }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .work/mirror
+          key: ${{ needs.mirror.outputs.key }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - name: The SDK, with real machines
+        env:
+          NODE_V8_COVERAGE: .work/coverage
+        run: node test/run.mjs .work/mirror test/sdk.mjs
+      - name: A registry that fails
+        if: ${{ !cancelled() }}
+        env:
+          NODE_V8_COVERAGE: .work/coverage
+        run: node test/run.mjs .work/mirror test/faults.mjs
+      - name: Keep the coverage
+        env:
+          NAME: ${{ matrix.os }}-${{ matrix.node }}
+        run: node scripts/coverage.mjs keep .work/coverage ".work/$NAME.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ matrix.os }}-${{ matrix.node }}
+          path: .work/${{ matrix.os }}-${{ matrix.node }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  old-node:
+    name: a Node too old (${{ matrix.node }})
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["22", "24.19.0"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: It says which one to use
+        run: node test/runtime.mjs 24.20
+
+  coverage:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          check-latest: true
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-*
+          path: .work/coverage
+          merge-multiple: true
+      - name: Of every system and Node, added up
+        run: |
+          npm ci --ignore-scripts 
+          node scripts/coverage.mjs report .work/coverage/*.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: report
+          path: .work/report
+          retention-days: 14
+
+  passed:
+    if: always()
+    needs: [style, kernel, mirror, test, old-node, coverage]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: All of them passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [ "$result" = success ] || exit 1; done

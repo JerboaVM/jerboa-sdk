@@ -1,0 +1,11 @@
+{
+  "categories": { "correctness": "error", "suspicious": "off" },
+  "rules": {
+    "eslint/no-control-regex": "off",
+    "eslint/no-unused-expressions": "off",
+    "eslint/no-unused-vars": ["error", { "ignoreRestSiblings": true }],
+    "unicorn/no-useless-spread": "off",
+    "unicorn/prefer-string-starts-ends-with": "off"
+  },
+  "ignorePatterns": ["**/node_modules/**", "**/target/**"]
+}

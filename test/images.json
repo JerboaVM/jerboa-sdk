@@ -1,0 +1,35 @@
+{
+  "blackbox-exporter:latest": {
+    "index": "sha256:e25175cee7e7a41e77c59749a0de1edd6b06967001b4b5977ef6233820bc75ca"
+  },
+  "coredns:latest": {
+    "index": "sha256:c52b064806a3953e0ca5b2bf7969a06e02aa3885530923bd6bd864fc7768178b"
+  },
+  "nginx:latest": {
+    "index": "sha256:9f130bab1f5d4aa6802cc32fab51e6484fb83a5014ead628abeaf1c35185f2ad"
+  },
+  "postgres:18.7": {
+    "index": "sha256:23331a30439c90009241086fca1cfb211161a37f8d7e1b466f706fd3d11512e7"
+  },
+  "postgres:19.0": {
+    "index": "sha256:a331f30f604353b7e17446393172a9f86f94868c55261e62613aba1531c67b40"
+  },
+  "postgres:latest": {
+    "index": "sha256:a331f30f604353b7e17446393172a9f86f94868c55261e62613aba1531c67b40"
+  },
+  "qdrant:1.19.2": {
+    "index": "sha256:6c977cc428f6faff834d704069473dc5a84b37649ffad349ed51013755cb6a95"
+  },
+  "qdrant:1.20.0": {
+    "index": "sha256:ae9f6ee706a5ae1632b52d691eb851d2c4d5f2987c3c11a0f72d5084b705fb31"
+  },
+  "qdrant:latest": {
+    "index": "sha256:ae9f6ee706a5ae1632b52d691eb851d2c4d5f2987c3c11a0f72d5084b705fb31"
+  },
+  "redis:latest": {
+    "index": "sha256:dd401c6d29b3edacba5b6d236d1667ad84cd8a251cf7f7f682f248666169edd0"
+  },
+  "traefik:latest": {
+    "index": "sha256:0601d05d84c8c95ea6c02cc0335b58ae4d09552aec9996d5f8e4943016bde20b"
+  }
+}
