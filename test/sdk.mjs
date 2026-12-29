@@ -198,14 +198,24 @@ const tests = {
       }
       assert.ok(Buffer.concat(parts).subarray(head, -2).equals(big), "a slow reader got other bytes");
       // Eight at once, each with more than its window.
-      began = performance.now();
       const part8 = big.subarray(0, 8 << 20);
-      await Promise.all(Array.from({ length: 8 }, async (_, i) => assert.equal(String(await talk(address, command("SET", `p${i}`, part8), 5)), "+OK\r\n")));
-      const together = performance.now() - began;
-      console.log(`      8 connections of 8 MiB at once: ${together.toFixed(0)} ms`);
-      // 64 MiB against the 48 that went alone: one that stalls waits for
-      // seconds whatever the computer.
-      assert.ok(together < 3000 + 2 * into, "large writes at once stall");
+      const put = async (i) => assert.equal(String(await talk(address, command("SET", `p${i}`, part8), 5)), "+OK\r\n");
+      const timed = async (work) => {
+        const from = performance.now();
+        await work();
+        return performance.now() - from;
+      };
+      const oneByOne = async () => {
+        for (let i = 0; i < 8; i++) await put(i);
+      };
+      const before = await timed(oneByOne);
+      const together = await timed(() => Promise.all(Array.from({ length: 8 }, (_, i) => put(i))));
+      const after = await timed(oneByOne);
+      console.log(`      8 connections of 8 MiB at once: ${together.toFixed(0)} ms, one by one: ${before.toFixed(0)} and ${after.toFixed(0)} ms`);
+      // One that stalls waits for seconds whatever the computer. Compared
+      // with both sides: those of CI change their speed from one moment to
+      // the next.
+      assert.ok(together < 3000 + 2 * Math.max(before, after), "large writes at once stall");
     } finally {
       await vm.stop();
     }
