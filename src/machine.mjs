@@ -11,7 +11,7 @@ import { JerboaError } from "./errors.mjs";
 import * as platform from "./node.mjs";
 import { Session, initialize } from "./postgres.mjs";
 import { resolve } from "./registry.mjs";
-import { CONFIG, ENGINE_DATA, POSTGRES_VERSION, SPEC, mysqlInit, parseSpec, planInit, render, resolveValues } from "./settings.mjs";
+import { CONFIG, ENGINE_DATA, POSTGRES_VERSION, SPEC, engineFiles, mysqlInit, parseSpec, planInit, render, resolveValues } from "./settings.mjs";
 
 const MIB = 2 ** 20;
 const LOG_MAX = 256 << 10;
@@ -73,6 +73,8 @@ export async function run(ref, options) {
 
     // The files of the run, where the image could have had them.
     const files = options.files.flatMap(({ path, bytes, from }) => (from === undefined ? [{ path, kind: "f", bytes }] : platform.readTree(from, path, root.size)));
+
+    files.unshift(...engineFiles(engine, files));
 
     // The image's settings, on a small disk of their own.
     let program = env;

@@ -15,7 +15,7 @@ import { Worker } from "node:worker_threads";
 import { JerboaError, Network, list, run } from "../src/index.mjs";
 import { Session } from "../src/postgres.mjs";
 import { parseDisk, parseRef, resolve } from "../src/registry.mjs";
-import { mysqlInit, parseSpec, planInit, render, resolveValues } from "../src/settings.mjs";
+import { engineFiles, mysqlInit, parseSpec, planInit, render, resolveValues } from "../src/settings.mjs";
 import { advice, runtime, unzstd } from "../src/node.mjs";
 import { Router } from "../kernel/wasm/net.mjs";
 import { parseOptions } from "../src/options.mjs";
@@ -93,6 +93,9 @@ const tests = {
     assert.throws(() => resolveValues({ files: [], vars: { R: { required: true } } }, {}), /needs R/);
     assert.throws(() => planInit({ engine: "postgres" }, { POSTGRES_USER: "u" }), /POSTGRES_PASSWORD/);
     assert.equal(planInit({ engine: "postgres" }, { X: "1" }), null);
+    assert.deepEqual(engineFiles("postgres", []), []);
+    assert.deepEqual(engineFiles("mysql", [{ path: "/etc/my.cnf" }]), []); // the run says all of it
+    assert.match(new TextDecoder().decode(engineFiles("mysql", [{ path: "/etc/x" }])[0].bytes), /^innodb_flush_method=fsync$/m);
     assert.ok(mysqlInit({ root: "a'\\b" }).includes("IDENTIFIED BY 'a\\'\\\\b';"));
   },
 
