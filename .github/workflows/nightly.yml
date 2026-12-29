@@ -219,6 +219,9 @@ jobs:
       - name: A registry that fails
         if: ${{ !cancelled() }}
         run: node test/run.mjs .work/mirror test/faults.mjs
+      - name: Its pieces, and what seldom goes wrong
+        if: ${{ !cancelled() }}
+        run: node test/run.mjs .work/mirror test/units.mjs
 
   # Not in a pull request, which would wait for the machine: see ci.yml.
   macos:
@@ -246,6 +249,9 @@ jobs:
       - name: A registry that fails
         if: ${{ !cancelled() }}
         run: node test/run.mjs .work/mirror test/faults.mjs
+      - name: Its pieces, and what seldom goes wrong
+        if: ${{ !cancelled() }}
+        run: node test/run.mjs .work/mirror test/units.mjs
 
   tell:
     if: always() && github.event_name != 'pull_request'
