@@ -138,7 +138,11 @@ const engines = {
     port: 3306,
     options: (folder) => ({ env: { MYSQL_ROOT_PASSWORD: PASSWORD }, data: folder }),
     connect: mysql,
-    prepare: (c) => c.ask("create database if not exists power; create table if not exists power.kept (lane int, n int, t text, primary key (lane, n)) engine=InnoDB"),
+    async prepare(c) {
+      const how = await c.ask("select @@innodb_flush_method");
+      if (how !== "fsync") throw new Error(`it writes with ${how}`);
+      await c.ask("create database if not exists power; create table if not exists power.kept (lane int, n int, t text, primary key (lane, n)) engine=InnoDB");
+    },
     write: (c, lane, n) => c.ask(`replace into power.kept values (${lane}, ${n}, '${text(lane, n)}')`),
     async check(c, lane, last) {
       const whole = await c.ask(`select count(*) from power.kept where lane = ${lane} and n <= ${last} and t = repeat(concat(lane, '-', n, '-'), 1 + (n * 37) % 200)`);

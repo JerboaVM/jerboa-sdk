@@ -113,6 +113,18 @@ export function planInit(init, env) {
   return { root, user, password, database };
 }
 
+/**
+ * What a database is told besides what the run asks, as files that go before
+ * those of the run, which win. MySQL writes with O_DIRECT if nothing is said,
+ * and then never forces to the disk the copy it repairs a page with: after a
+ * power cut it may not start. With fsync it does, and is as fast.
+ */
+export function engineFiles(engine, files) {
+  if (engine !== "mysql" || files.some(({ path }) => path === "/etc/my.cnf")) return [];
+  // The first by name: any other file of the directory changes it.
+  return [{ path: "/etc/mysql/conf.d/00-jerboa.cnf", kind: "f", bytes: new TextEncoder().encode("[mysqld]\ninnodb_flush_method=fsync\n") }];
+}
+
 /** What a MySQL server runs before it listens. */
 export function mysqlInit({ root, user, password, database }) {
   const text = (s) =>
