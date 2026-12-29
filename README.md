@@ -71,6 +71,9 @@ node test/run.mjs .work/mirror test/ends.mjs 60   # machines ended while they do
 node test/fuzz.mjs 10                      # anything at all, given to what reads things from outside
 ```
 
+It also runs the SDK's tests on the Node to come and on ARM64 Macs, which GitHub
+has too few of to make every change wait for one.
+
 What fails says how to have it again: a seed, or the number of a case.
 
 ## License
