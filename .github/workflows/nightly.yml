@@ -1,7 +1,7 @@
 # What takes too long for every change, once a night: every version of every
 # image from the live registry, power cuts, hundreds of starts, an hour of
 # opening and closing machines, anything at all given to what reads things
-# from outside, and the Node to come. If something fails it opens an issue,
+# from outside, the Node to come, and the Macs GitHub has few of. If something fails it opens an issue,
 # and closes it the night all of it passes.
 #
 # A pull request that changes these tests runs them too, for less time.
@@ -220,12 +220,41 @@ jobs:
         if: ${{ !cancelled() }}
         run: node test/run.mjs .work/mirror test/faults.mjs
 
+  # Not in a pull request, which would wait for the machine: see ci.yml.
+  macos:
+    name: macOS on ARM64 (Node ${{ matrix.node }})
+    if: github.event_name != 'pull_request'
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["24", "26"]
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: ./.github/actions/ready
+        with:
+          node: ${{ matrix.node }}
+          kernel: ${{ needs.build.outputs.kernel }}
+          mirror: ${{ needs.build.outputs.mirror }}
+      - name: The SDK, with real machines
+        run: node test/run.mjs .work/mirror test/sdk.mjs
+      - name: A registry that fails
+        if: ${{ !cancelled() }}
+        run: node test/run.mjs .work/mirror test/faults.mjs
+
   tell:
     if: always() && github.event_name != 'pull_request'
-    needs: [build, images, power, starts, leaks, ends, fuzz, next-node]
+    needs: [build, images, power, starts, leaks, ends, fuzz, next-node, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      actions: read # to know which jobs failed
+      checks: read # and why
       issues: write
     steps:
       - name: An issue while something fails
@@ -233,11 +262,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RESULTS: ${{ toJSON(needs) }}
+          ATTEMPT: ${{ github.run_attempt }}
+          RUN_ID: ${{ github.run_id }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           title="The nightly tests fail"
           open=$(gh issue list --state open --limit 100 --json number,title --jq "[.[] | select(.title == \"$title\")][0].number // empty")
           wrong=$(jq -r 'to_entries | map(select(.value.result != "success") | "\(.key) (\(.value.result))") | join(", ")' <<<"$RESULTS")
+          if [ "$wrong" = "macos (cancelled)" ] && [ "$ATTEMPT" -lt 6 ]; then
+            gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+              --jq '.jobs[] | select(.conclusion == "cancelled") | .id' >ids
+            waits=yes
+            while read -r id; do
+              gh api "repos/$GH_REPO/check-runs/$id/annotations" --jq '.[].message' >why
+              grep -q "was not acquired by Runner" why || waits=no
+            done <ids
+            if [ -s ids ] && [ $waits = yes ]; then
+              echo "only a Mac is missing: retry.yml runs it again"
+              exit 1
+            fi
+          fi
           if [ -n "$wrong" ]; then
             text="Not passed: $wrong. $RUN"
             if [ -n "$open" ]; then gh issue comment "$open" --body "$text"; else gh issue create --title "$title" --body "$text"; fi
