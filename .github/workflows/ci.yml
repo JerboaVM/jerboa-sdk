@@ -64,12 +64,10 @@ jobs:
         os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
         node: ["24", "26"]
         include:
-          # Both processors, which are also two queues: GitHub has few of the
-          # ARM64 ones, and gives up a job that waits 15 minutes for one.
+          # The ARM64 one is in nightly.yml: GitHub has few, and gives up a
+          # job that waits 15 minutes for one.
           - os: macos-15-intel
             node: "24"
-          - os: macos-26
-            node: "26"
           - os: ubuntu-24.04
             node: "24.20.0" # the oldest it works with
     runs-on: ${{ matrix.os }}

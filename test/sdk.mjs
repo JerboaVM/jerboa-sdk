@@ -457,7 +457,9 @@ const tests = {
     }
     assert.ok(!done, "the work was too short to tell");
     console.log(`      beside a busy machine: this thread held ${held.toFixed(1)} ms at most, another answered in ${slowest.toFixed(1)} ms at most`);
-    assert.ok(held < 100 && slowest < 200);
+    // Behind the busy one it would wait for the whole second; the slowest
+    // computers of CI take 200 ms by themselves.
+    assert.ok(held < 100 && slowest < 500);
     const began = performance.now();
     assert.equal((await busy.kill()).code, 137);
     assert.ok(performance.now() - began < 3000, "a busy machine is ended");
@@ -653,6 +655,8 @@ for (const [name, test] of Object.entries(tests)) {
   } catch (error) {
     failed++;
     console.log(`FAIL  ${name}: ${error.stack}`);
+    // What it left running would fail the next ones, and never let this end.
+    await Promise.all(list().map((vm) => vm.kill()));
   }
 }
 // Nothing is left open: the process ends by itself.
