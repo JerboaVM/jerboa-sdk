@@ -55,6 +55,8 @@ const tests = {
   "an index with a byte changed": () => fails([{ path: "/indexes/", flip: true }], "IMAGE_CORRUPT"),
   "a part with a byte changed": () => fails([{ path: "/packs/", flip: true }], "IMAGE_CORRUPT"),
   "an image without its parts": () => fails([{ path: "/packs/", status: 404 }], "REGISTRY_UNAVAILABLE", { status: 404 }),
+  // The machine is running when the rest of its disk cannot be had.
+  "a registry that goes away half way": () => fails([{ path: "/packs/", skip: 6, status: 404 }], "REGISTRY_UNAVAILABLE", { status: 404 }),
   "a tag that is not there": () => fails([{ path: "/tags/", status: 404 }], "IMAGE_NOT_FOUND"),
   "a tag that names nonsense": () => fails([{ path: "/tags/", body: '{"recipe":"../../etc"}' }], "IMAGE_CORRUPT"),
   "a tag that names nothing": () => fails([{ path: "/tags/", body: '{"index":7}' }], "IMAGE_CORRUPT"),
@@ -62,6 +64,8 @@ const tests = {
   "parts that are not even a list": () => fails([{ path: "/locations/", body: '{"blobs":null}' }], "IMAGE_CORRUPT"),
   "a web page in place of the registry": () => fails([{ path: "/v2/", body: "<html>Sign in to the Wi-Fi</html>" }], "REGISTRY_UNAVAILABLE"),
   "a web page in place of a tag": () => fails([{ path: "/tags/", body: "<html>Sign in to the Wi-Fi</html>" }], "REGISTRY_UNAVAILABLE"),
+  "nobody to ask where the parts are, for a moment": () => works([{ path: "/locations/", times: 2, status: 503 }]),
+  "nobody to ask where the parts are": () => fails([{ path: "/locations/", status: 403 }], "REGISTRY_UNAVAILABLE", { status: 403 }),
   "parts nobody says where are": () => fails([{ path: "/locations/", body: '{"blobs":{}}' }], "IMAGE_CORRUPT"),
   "an answer that does not come before the time given": async () => {
     const began = performance.now();

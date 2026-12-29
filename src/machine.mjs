@@ -22,10 +22,9 @@ const text = new TextDecoder();
 
 /**
  * modules: { kernel, burrow }, compiled. network: a Peers of worker.mjs.
- * onports: called when a port is published.
  */
 export async function run(ref, options) {
-  const { env, ports: publish, memory, outbound, network, name, cache, timeout, onlog, onports, modules, jit = true } = options;
+  const { env, ports: publish, memory, outbound, network, name, cache, timeout, onlog, modules, jit = true } = options;
   const image = await resolve(ref, { cache: platform.folderCache(cache), unzstd: platform.unzstd });
   const about = { image: image.ref.name };
   const undo = [];
@@ -126,8 +125,9 @@ export async function run(ref, options) {
         const more = Math.max(standard, mebibytes * 2);
         return new JerboaError("OUT_OF_MEMORY", `${ref} ran out of its ${mebibytes} MiB. Give it more, as memory: "${more}M"\n${tail()}`, facts);
       }
-      if (error || output.includes("KERNEL PANIC"))
-        return new JerboaError("KERNEL_CRASH", `${ref}: the kernel stopped${error ? `: ${error.message}` : ""}\n${tail()}`, { ...facts, trap: error?.stack });
+      if (error) return new JerboaError("KERNEL_CRASH", `${ref}: the kernel stopped: ${error.message}\n${tail()}`, { ...facts, trap: error.stack });
+      /* c8 ignore next: a panic is a bug of the kernel's, and no test knows how to cause one */
+      if (code === 255 && output.includes("KERNEL PANIC on cpu")) return new JerboaError("KERNEL_CRASH", `${ref}: the kernel stopped\n${tail()}`, facts);
       return new JerboaError("SERVICE_EXITED", `${ref} ended with status ${code}\n${tail()}`, facts);
     };
 
@@ -162,7 +162,6 @@ export async function run(ref, options) {
         if (over) return listener.close();
         undo.push(() => listener.close());
         published.set(key, listener);
-        onports?.();
       } catch (error) {
         const at = `${addr}:${host}`;
         failure ??=
@@ -234,8 +233,7 @@ export async function run(ref, options) {
           ? `it does not serve ${wanted.filter((key) => !serving.has(key)).join(", ")}${serving.size ? ` (it does ${[...serving].join(", ")})` : ""}`
           : "it does not serve any port",
     );
-    if (spec?.init) await firstStart(spec.init, init, kept, connect, () => deadline - Date.now(), () => failure);
-    if (failure) throw failure;
+    if (spec?.init) await firstStart(spec.init, init, kept, connect, () => Math.max(0, deadline - Date.now()), () => failure);
     await Promise.all(publish.map(expose));
     if (failure) throw failure;
 
@@ -249,17 +247,16 @@ export async function run(ref, options) {
       },
       /** Every published port, in the order they were asked for. */
       get ports() {
-        return publish.flatMap(({ key }) => {
+        return publish.map(({ key }) => {
           const [guest, protocol] = key.split("/");
-          const at = published.get(key);
-          return at ? [{ guest: Number(guest), protocol, host: at.addr, port: at.port }] : [];
+          const { addr, port } = published.get(key);
+          return { guest: Number(guest), protocol, host: addr, port };
         });
       },
       exited,
       /** Asks the program to end, and ends it after the grace. */
       stop(graceMs) {
         asked = true;
-        if (over) return;
         machine.shutdown(graceMs);
         const timer = setTimeout(() => machine.kill(), graceMs + 2000);
         exited.then(() => clearTimeout(timer));
@@ -293,7 +290,7 @@ async function firstStart(init, plan, kept, connect, left, failed) {
       try {
         return await attempt();
       } catch (error) {
-        if (failed() || left() < 0 || (error.code && error.code !== "57P03")) throw failed() ?? error;
+        if (failed() || !left() || (error.code && error.code !== "57P03")) throw failed() ?? error;
         await sleep(10);
       }
     }
@@ -332,7 +329,7 @@ async function firstStart(init, plan, kept, connect, left, failed) {
     } else {
       const { user, password, database } = plan ?? init;
       await again(() => login(user, password, database).then((s) => s.close())).catch((error) => {
-        if (!error.code) throw error; // it answers, if only to say no
+        if (!error.code || error instanceof JerboaError) throw error; // it answers, if only to say no
       });
     }
   }

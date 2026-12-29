@@ -22,6 +22,7 @@ const here = import.meta.dirname;
 // WebAssembly code, which frees single functions, it does not.
 if (isMainThread && process.versions.node.startsWith("24.")) v8.setFlagsFromString("--no-wasm-code-gc");
 
+// Not there in a Node too old, which run() turns down.
 const unzstdBytes = zlib.zstdDecompress && promisify(zlib.zstdDecompress);
 
 export { compileProgram, internet };
@@ -37,7 +38,6 @@ export const files = {
 };
 
 export async function unzstd(bytes, limit) {
-  if (!unzstdBytes) throw new Error("this Node cannot read zstd: 22.15 or later is needed");
   const out = await unzstdBytes(bytes, { maxOutputLength: limit });
   return new Uint8Array(out.buffer, out.byteOffset, out.length);
 }
@@ -52,23 +52,29 @@ export function folderCache(dir = path.join(os.homedir(), ".cache/jerboa-wasm"))
         return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length);
       } catch (error) {
         if (error.code === "ENOENT") return undefined;
-        throw error;
+        throw unusable(error, dir, "the cache");
       }
     },
     async put(key, bytes) {
-      const file = at(key);
-      const partial = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}`;
-      await fs.promises.mkdir(path.dirname(file), { recursive: true });
-      await fs.promises.writeFile(partial, bytes);
       try {
-        await fs.promises.rename(partial, file);
+        await put(at(key), bytes);
       } catch (error) {
-        // Windows does not replace a file that another machine is reading.
-        await fs.promises.rm(partial, { force: true });
-        if (!["EPERM", "EACCES", "EBUSY"].includes(error.code) || !fs.existsSync(file)) throw error;
+        throw unusable(error, dir, "the cache");
       }
     },
   };
+}
+async function put(file, bytes) {
+  const partial = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}`;
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  try {
+    await fs.promises.writeFile(partial, bytes);
+    await fs.promises.rename(partial, file);
+  } catch (error) {
+    await fs.promises.rm(partial, { force: true });
+    // Windows does not replace a file that another machine is reading.
+    if (!["EPERM", "EACCES", "EBUSY"].includes(error.code) || !fs.existsSync(file)) throw error;
+  }
 }
 
 /** Frees a data folder whose machine's thread ended without doing it. */
@@ -97,7 +103,14 @@ function syncFolder(dir) {
  * at a time. make(storage) fills a new one. Answers with a storage of
  * devices.mjs, and what the SDK notes about it.
  */
-export async function openVolume(dir, { size, path: guest, image }, make) {
+export async function openVolume(dir, about, make) {
+  try {
+    return await open(dir, about, make);
+  } catch (error) {
+    throw unusable(error, dir, "data");
+  }
+}
+async function open(dir, { size, path: guest, image }, make) {
   const incompatible = (why) => new JerboaError("DATA_INCOMPATIBLE", `${dir}: ${why}`, { folder: dir });
   let held = [];
   try {
@@ -118,7 +131,10 @@ export async function openVolume(dir, { size, path: guest, image }, make) {
       fs.writeFileSync(lock, `${process.pid} ${threadId}`, { flag: "wx" });
       break;
     } catch (error) {
-      if (error.code !== "EEXIST") throw error;
+      if (error.code !== "EEXIST") {
+        fs.rmSync(lock, { force: true }); // made, on a full disk, and empty
+        throw error;
+      }
       const pid = Number.parseInt(fs.readFileSync(lock, "utf8"), 10);
       let alive = pid > 0;
       try {
@@ -149,14 +165,14 @@ export async function openVolume(dir, { size, path: guest, image }, make) {
         try {
           all(fs.writeSync, from, offset);
         } catch (error) {
-          throw (volume.failure ??= diskError(error, dir));
+          throw (volume.failure ??= unusable(error, dir, "data"));
         }
       },
       flush() {
         try {
           fs.fsyncSync(fd);
         } catch (error) {
-          throw (volume.failure ??= diskError(error, dir));
+          throw (volume.failure ??= unusable(error, dir, "data"));
         }
       },
     };
@@ -179,11 +195,7 @@ export async function openVolume(dir, { size, path: guest, image }, make) {
       // Under another name until all of it is there.
       fd = fs.openSync(`${file}.new`, "w+", 0o600);
       sparse(`${file}.new`);
-      try {
-        fs.ftruncateSync(fd, size);
-      } catch (error) {
-        throw diskError(error, dir);
-      }
+      fs.ftruncateSync(fd, size);
       const made = storage(size);
       try {
         await make(made);
@@ -220,10 +232,24 @@ function sparse(file) {
   } catch {} // a disk that has no such files: it needs the room
 }
 
-const diskError = (error, folder) =>
-  ["ENOSPC", "EDQUOT", "EFBIG"].includes(error.code)
-    ? new JerboaError("DISK_FULL", `${folder}: there is no room left for it on this computer`, { folder })
-    : error;
+/** What the system says of a folder of this computer, as the SDK tells it. */
+function unusable(error, folder, what) {
+  if (error instanceof JerboaError || !error.syscall) return error;
+  return ["ENOSPC", "EDQUOT", "EFBIG"].includes(error.code)
+    ? new JerboaError("DISK_FULL", `${folder}: there is no room left for ${what} on this computer`, { folder })
+    : new JerboaError("FOLDER_UNUSABLE", `${folder}: ${what} cannot be kept there: ${error.message}`, { folder });
+}
+
+/** Asks the system about a file to put in a machine. */
+function ask(what, at) {
+  try {
+    return what(at);
+  } catch (error) {
+    throw ["ENOENT", "ENOTDIR"].includes(error.code)
+      ? new JerboaError("FILE_NOT_FOUND", `files: ${at} does not exist on this computer`, { path: at })
+      : new JerboaError("FILE_UNREADABLE", `files: ${at} cannot be read: ${error.message}`, { path: at });
+  }
+}
 
 /**
  * What a file or folder of this computer puts in a machine: [{ path, kind,
@@ -233,22 +259,16 @@ const diskError = (error, folder) =>
 export function readTree(from, to, room) {
   const out = [];
   const visit = (at, path, above) => {
-    let stat;
-    try {
-      stat = fs.statSync(at);
-    } catch (error) {
-      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
-      throw new JerboaError("FILE_NOT_FOUND", `files: ${at} does not exist on this computer`, { path: at });
-    }
+    const stat = ask(fs.statSync, at);
     if (stat.isDirectory()) {
-      const real = fs.realpathSync(at);
+      const real = ask(fs.realpathSync, at);
       if (above.includes(real)) throw new JerboaError("INVALID_OPTION", `files: ${at} links to a folder it is in`, { option: "files", path: at });
       out.push({ path, kind: "d", bytes: new Uint8Array(0) });
-      for (const name of fs.readdirSync(at)) visit(`${at}/${name}`, `${path}/${name}`, [...above, real]);
+      for (const name of ask(fs.readdirSync, at)) visit(`${at}/${name}`, `${path}/${name}`, [...above, real]);
     } else if (stat.isFile()) {
       room -= stat.size;
       if (room < 0) throw new JerboaError("DISK_FULL", `files: ${from} does not fit on the machine's disk`, { path: from });
-      out.push({ path, kind: stat.mode & 0o111 ? "x" : "f", bytes: fs.readFileSync(at) });
+      out.push({ path, kind: stat.mode & 0o111 ? "x" : "f", bytes: ask(fs.readFileSync, at) });
     } else throw new JerboaError("INVALID_OPTION", `files: ${at} is neither a file nor a folder`, { option: "files", path: at });
   };
   visit(from, to, []);
