@@ -77,10 +77,11 @@ const wrong = [];
 for (const key of ["files", "threads", "timers"]) if (last[key] > first[key]) wrong.push(`${key}: ${first[key]} at first, ${last[key]} now`);
 if (last.handles !== first.handles) wrong.push(`handles: ${first.handles} at first, ${last.handles} now`);
 // The first quarter is still warming up: what counts is the second one
-// against the last, by what each has most of the time.
+// against the last, by what each has most of the time. A short run is all
+// warming up, which for the memory takes some 200 rounds and 100 MiB.
 const quarter = seen.length >> 2;
 const middle = (part) => part.sort((a, b) => a - b)[part.length >> 1];
-for (const [key, room] of [["rss", 64], ["heap", 4]]) {
+for (const [key, room] of [["rss", n < 1000 ? 128 : 64], ["heap", 4]]) {
   const values = seen.map((s) => s[key]);
   const [before, after] = [middle(values.slice(quarter, 2 * quarter)), middle(values.slice(-quarter))];
   console.log(`      ${key}: ${before.toFixed(1)} MiB in the second quarter, ${after.toFixed(1)} in the last, ${(((after - before) / quarter / 2) * 1024).toFixed(0)} KiB more each round`);
