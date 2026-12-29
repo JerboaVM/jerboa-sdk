@@ -96,13 +96,14 @@ class Machine {
     this.#thread = thread;
     this.network = { ip: addr, subnet: network.subnet };
     // The thread tells it by itself, unless it is too busy even for that.
-    const late = setTimeout(() => {
+    let late = setTimeout(() => {
       this.#over ??= new JerboaError("START_TIMEOUT", `${ref.name}: it does not answer after ${options.timeout / 1000} s\n${this.#output.split("\n").slice(-15).join("\n")}`, {
         image: ref.name,
         logs: this.#output,
       });
-      thread.terminate();
-    }, options.timeout + 2 * KILL_MS);
+      thread.postMessage({ type: "leave" });
+      late = setTimeout(() => thread.terminate(), KILL_MS);
+    }, options.timeout + KILL_MS);
     this.#up.promise.catch(() => {}).then(() => clearTimeout(late));
     machines.add(this);
     const { threadId } = thread;
@@ -132,10 +133,9 @@ class Machine {
         if (value.error) ask?.reject(unpack(value.error));
         else ask?.resolve();
       } else {
-        // It has let go of all it had: the thread can end.
+        // It has let go of all it had, and its thread ends by itself.
         if (type === "exited") this.#result = { ...value, error: value.error && unpack(value.error) };
         else this.#over = unpack(value);
-        thread.terminate();
       }
     });
     thread.on("error", (error) => {

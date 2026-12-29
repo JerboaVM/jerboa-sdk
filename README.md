@@ -67,6 +67,7 @@ node test/images.mjs ../jerboa-images      # every version of every image, from 
 node test/power.mjs postgres 5             # power cuts while it writes, for 5 minutes
 node test/run.mjs .work/mirror test/starts.mjs traefik 500
 node test/run.mjs .work/mirror test/leaks.mjs 60
+node test/run.mjs .work/mirror test/ends.mjs 60   # machines ended while they download
 node test/fuzz.mjs 10                      # anything at all, given to what reads things from outside
 ```
 

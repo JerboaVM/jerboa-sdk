@@ -10,12 +10,14 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import dgram from "node:dgram";
+import { Worker } from "node:worker_threads";
 
 import { JerboaError, Network, list, run } from "../src/index.mjs";
 import { Session } from "../src/postgres.mjs";
 import { parseDisk, parseRef, resolve } from "../src/registry.mjs";
 import { mysqlInit, parseSpec, planInit, render, resolveValues } from "../src/settings.mjs";
 import { advice, runtime, unzstd } from "../src/node.mjs";
+import { Router } from "../kernel/wasm/net.mjs";
 import { parseOptions } from "../src/options.mjs";
 
 const split = (address) => {
@@ -258,6 +260,17 @@ const tests = {
     assert.equal(network.add("again", () => thread).addr, "192.168.7.23");
   },
 
+  // A machine's frame may be anything: its TCP options end where they like.
+  frames() {
+    const sent = [];
+    const members = new Map();
+    const router = new Router({ network: { addr: "10.0.2.4", members, find() {} }, deliver: (frame) => sent.push(frame) });
+    const machine = new Router({ network: { addr: "10.0.2.2", members, find() {} }, deliver: (frame) => router.receive(frame) });
+    for (const options of [[1, 1, 1, 2], [1, 1, 1, 3], [1, 1, 2, 4], [1, 1, 3, 3], [2, 40, 5, 180], [2, 4, 5, 180]])
+      machine.tcp({ addr: [10, 0, 2, 4], port: 80 }, 9, 2, 1, 0, 1000, undefined, options);
+    assert.equal(sent.length, 6, "each is answered");
+  },
+
   // Datagrams from this computer, between machines and to the Internet: a
   // name server that asks another one, which asks one of the Internet.
   async udp() {
@@ -471,6 +484,34 @@ const tests = {
       throw new Error("the block's own");
     }, /the block's own/);
     assert.equal(vm.state, "stopped");
+  },
+
+  // Every thread ends by itself: ended from outside while it begins to
+  // decompress, Node 24 aborts the whole program.
+  async endings() {
+    const { terminate } = Worker.prototype;
+    let ended = 0;
+    Worker.prototype.terminate = function () {
+      ended++;
+      return terminate.call(this);
+    };
+    try {
+      const ports = [6379];
+      await (await run("redis", { ports })).stop();
+      await (await run("redis", { ports })).kill();
+      await fails(run("redis", { ports: [1], timeout: 500 }), "START_TIMEOUT");
+      await fails(run("there-is-no-such-image", { ports }), "IMAGE_NOT_FOUND");
+      // One that is not up yet, nor known to be.
+      const early = fails(run("redis", { ports, cache: temporary() }), "STOPPED");
+      while (!list().length) await new Promise((r) => setImmediate(r));
+      const began = performance.now();
+      await list()[0].kill();
+      await early;
+      assert.ok(performance.now() - began < 1500, "one that starts is ended at once");
+      assert.equal(ended, 0, "a thread was ended from outside");
+    } finally {
+      Worker.prototype.terminate = terminate;
+    }
   },
 
   runtimes() {

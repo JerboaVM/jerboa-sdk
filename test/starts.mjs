@@ -21,6 +21,10 @@ await Promise.all(
         const vm = await run(image, { ports: [port], env, timeout: 60_000 });
         took.push(vm.bootMs);
         // Half are told to end, and half are not asked.
+        // Not in its first instant: nginx looks at whether it was told to end
+        // only after it waits for a connection, so if told right before that
+        // wait, one time in a hundred, it goes on until somebody connects.
+        if (n % 2) await new Promise((resolve) => setTimeout(resolve, 250));
         const { code, error } = n % 2 ? await vm.stop() : await vm.kill();
         if (n % 2 && (error || code === 137)) throw new Error(`it did not stop: ${error?.message ?? "it had to be killed"}`);
       } catch (error) {

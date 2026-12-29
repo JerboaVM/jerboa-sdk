@@ -83,13 +83,6 @@ function told(fn, codes) {
   }
 }
 
-/** Mistakes that are known, not yet put right where they are, by what they say. */
-const KNOWN = [
-  // A TCP option cut short by the end of its frame. Only the machine's own
-  // kernel can send one, and it ends that machine alone.
-  [/Offset is outside the bounds of the DataView[^]*Router\.stream/, "a TCP option cut short, in kernel/wasm/net.mjs"],
-];
-
 const hash = (n) => `sha256:${n.toString(16).padStart(64, "0")}`;
 const burrow = await WebAssembly.compile(await files.burrow());
 const whole = await new Burrow(burrow).volume({ "a.txt": bytesOf("hello"), "dir/b.txt": new Uint8Array(20_000).fill(7) });
@@ -343,12 +336,6 @@ else {
         await one(name, number);
       } catch (error) {
         const last = error.cause ?? error;
-        const known = KNOWN.find(([says]) => says.test(last.stack));
-        if (known) {
-          if (!kinds.has(known)) console.log(`known ${name}: ${known[1]}, as in ${number}`);
-          kinds.add(known);
-          continue;
-        }
         failed++;
         // The same mistake again says nothing new.
         const kind = `${error.message.split("\n")[0]} ${String(last.stack).split("\n").find((l) => l.includes("file:")) ?? ""}`;

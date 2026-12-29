@@ -16,6 +16,7 @@ on:
       - .github/actions/**
       - .github/workflows/build.yml
       - .github/workflows/nightly.yml
+      - test/ends.mjs
       - test/fuzz.mjs
       - test/images.mjs
       - test/leaks.mjs
@@ -150,6 +151,30 @@ jobs:
           MINUTES: ${{ github.event_name == 'pull_request' && 3 || 60 }}
         run: node test/run.mjs .work/mirror test/leaks.mjs "$MINUTES"
 
+  ends:
+    name: ends while it downloads (Node ${{ matrix.node }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["24", "26"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: ./.github/actions/ready
+        with:
+          node: ${{ matrix.node }}
+          kernel: ${{ needs.build.outputs.kernel }}
+          mirror: ${{ needs.build.outputs.mirror }}
+      - name: The program goes on
+        env:
+          SECONDS_LONG: ${{ github.event_name == 'pull_request' && 90 || 1200 }}
+        run: node test/run.mjs .work/mirror test/ends.mjs "$SECONDS_LONG"
+
   fuzz:
     needs: build
     runs-on: ubuntu-24.04
@@ -197,7 +222,7 @@ jobs:
 
   tell:
     if: always() && github.event_name != 'pull_request'
-    needs: [build, images, power, starts, leaks, fuzz, next-node]
+    needs: [build, images, power, starts, leaks, ends, fuzz, next-node]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
