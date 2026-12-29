@@ -377,6 +377,16 @@ const tests = {
     assert.ok(size === 16 * 2 ** 30 && blocks * 512 < 2 ** 30, `a volume of ${size} bytes takes ${blocks * 512}`);
     await fails(run("qdrant", { ports, data: { "/other": folder } }), "DATA_INCOMPATIBLE", /it keeps \/var\/lib\/qdrant\/storage, not \/other/);
 
+    // Redis, with the configuration that README.md tells.
+    const kept = path.join(temporary(), "redis");
+    const start = () => run("redis", { ports: [6379], data: { "/data": kept }, files: { "/etc/redis/redis.conf": "bind 0.0.0.0\nprotected-mode no\ndir /data\nappendonly yes\nappendfsync always\n" } });
+    const first = await start();
+    assert.equal(String(await talk(first.address(6379), command("SET", "a", "kept"), 5)), "+OK\r\n");
+    await first.kill();
+    const second = await start();
+    assert.equal(String(await talk(second.address(6379), command("GET", "a"), 10)), "$4\r\nkept\r\n");
+    await second.stop();
+
     // Folders that are not the SDK's are left as they are.
     const mine = temporary();
     fs.writeFileSync(path.join(mine, "notes.txt"), "mine");
