@@ -119,8 +119,7 @@ class Machine {
             throw error;
           });
         }
-      } else if (type === "ports") this.ports = value;
-      else if (type === "up") {
+      } else if (type === "up") {
         this.ports = value.ports;
         this.image.digest = value.digest;
         this.memory = value.memory;

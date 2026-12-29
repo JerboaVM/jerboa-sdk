@@ -105,6 +105,11 @@ jobs:
         env:
           NODE_V8_COVERAGE: .work/coverage
         run: node test/run.mjs .work/mirror test/faults.mjs
+      - name: Its pieces, and what seldom goes wrong
+        if: ${{ !cancelled() }}
+        env:
+          NODE_V8_COVERAGE: .work/coverage
+        run: node test/run.mjs .work/mirror test/units.mjs
       - name: Keep the coverage
         env:
           NAME: ${{ matrix.os }}-${{ matrix.node }}
@@ -161,6 +166,54 @@ jobs:
         env:
           BUN_JSC_useWasmMemory64: "1"
         run: bun test/run.mjs .work/mirror test/faults.mjs
+      - name: Its pieces, and what seldom goes wrong
+        if: ${{ !cancelled() }}
+        env:
+          BUN_JSC_useWasmMemory64: "1"
+        run: bun test/run.mjs .work/mirror test/units.mjs
+
+  # As whoever installs it has it. It is not kept: the kernel in it links
+  # kwemu, which is GPL, and nothing here publishes it.
+  package:
+    name: package (${{ matrix.os }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15-intel]
+        include:
+          - os: ubuntu-24.04
+            clients: clients
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          check-latest: true
+          package-manager-cache: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            kernel/target/wasm64-unknown-unknown/release/jkernel.wasm
+            burrow/target/wasm64-unknown-unknown/release/burrow_wasm.wasm
+          key: ${{ needs.build.outputs.kernel }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .work/mirror
+          key: ${{ needs.build.outputs.mirror }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - name: Installed in a project, with TypeScript and the usual clients
+        env:
+          CLIENTS: ${{ matrix.clients }}
+        run: node test/run.mjs .work/mirror test/package.mjs $CLIENTS
 
   old-node:
     name: a Node too old (${{ matrix.node }})
@@ -213,7 +266,7 @@ jobs:
 
   passed:
     if: always()
-    needs: [style, build, test, bun, old-node, coverage]
+    needs: [style, build, test, bun, package, old-node, coverage]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

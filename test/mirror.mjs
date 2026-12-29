@@ -75,8 +75,8 @@ async function download(dir) {
  * Serves DIR on this computer. Resolves with { url, close() }.
  *
  * POST /faults sets what goes wrong from then on, a list of { path, times,
- * status, body, cut, flip, wait }: requests whose path has `path` in it, the
- * first `times` of them (all if not given), answer `status` or `body`, stop
+ * status, body, cut, flip, wait, skip }: requests whose path has `path` in
+ * it, the first `times` of them (all if not given) after `skip`, answer `status` or `body`, stop
  * half way (cut), have a byte changed (flip) or come after `wait` ms.
  * GET /asked answers with every path asked for since then.
  */
@@ -105,7 +105,7 @@ export async function serve(dir) {
     if (pathname === "/asked") return response.end(JSON.stringify(asked));
     asked.push(pathname);
     const { range } = request.headers;
-    const fault = faults.find((f) => pathname.includes(f.path) && (f.times === undefined || f.times-- > 0)) ?? {};
+    const fault = faults.find((f) => pathname.includes(f.path) && !(f.skip > 0 && f.skip--) && (f.times === undefined || f.times-- > 0)) ?? {};
     if (fault.wait) await new Promise((done) => setTimeout(done, fault.wait));
     let bytes = fault.body === undefined ? answer(pathname, range) : Buffer.from(fault.body);
     if (fault.status || !bytes) return response.writeHead(fault.status ?? 404).end();

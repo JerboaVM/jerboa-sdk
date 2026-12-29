@@ -6,14 +6,24 @@
   "license": "Apache-2.0",
   "repository": "github:JerboaVM/jerboa-sdk",
   "type": "module",
-  "exports": "./src/index.mjs",
-  "engines": { "node": ">=24.20" },
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.mjs"
+    }
+  },
+  "engines": {
+    "node": ">=24.20"
+  },
   "scripts": {
     "build": "scripts/build.sh",
     "lint": "oxlint --deny-warnings src test scripts example",
     "mirror": "node test/mirror.mjs fetch .work/mirror",
     "test": "node test/run.mjs .work/mirror test/sdk.mjs",
-    "test:faults": "node test/run.mjs .work/mirror test/faults.mjs"
+    "test:faults": "node test/run.mjs .work/mirror test/faults.mjs",
+    "package": "node scripts/pack.mjs",
+    "test:units": "node test/run.mjs .work/mirror test/units.mjs",
+    "test:package": "node test/run.mjs .work/mirror test/package.mjs"
   },
   "devDependencies": {
     "c8": "12.0.0",

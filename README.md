@@ -4,7 +4,8 @@ Runs the images of the [Jerboa](https://github.com/JerboaVM/jerboa) registry
 inside a Node program (24.20 or later), on
 [its kernel](https://github.com/JerboaVM/jerboa-kernel) built as WebAssembly.
 No daemon, no virtualization, nothing converted. Its API still changes, and
-there is no package to install yet.
+the package is not published yet: `npm run package` makes the file to install,
+of 1 MB and without dependencies.
 
 ```js
 import { run } from "@jerboa/sdk";
@@ -18,8 +19,8 @@ db.host; db.port;                         // "127.0.0.1", 53211
 // It stops by itself at the end of the block.
 ```
 
-`src/index.mjs` documents every option of `run` and every member of a machine,
-`src/errors.mjs` how errors look: each is a `JerboaError` with a fixed `code`.
+`src/index.d.ts` has the types of every option of `run` and every member of a
+machine, and every `code` of the one kind of error there is, `JerboaError`.
 
 - **ports** are needed unless the machine is on a network.
 - **network**: machines of one `new Network({ subnet })` reach each other by
@@ -30,6 +31,12 @@ db.host; db.port;                         // "127.0.0.1", 53211
 - **data**: `{ "/path/in/the/machine": "./folder" }`. Only that directory is
   kept, on a volume of its own, so another version of the image goes on with
   it. For the images of `jerboa/` a folder is enough.
+- The usual clients need nothing special: pg, postgres.js, Drizzle, Prisma,
+  redis and ioredis are tested. mysql2 wants `allowPublicKeyRetrieval: true`,
+  as with any MySQL 8 without TLS.
+- The Redis image keeps its data in memory. To keep it, give it a
+  configuration of your own in `files` (`/etc/redis/redis.conf`, with
+  `dir /data` and `appendonly yes`) and `data: { "/data": "./redis" }`.
 - A tag means what it did the last time, for up to a day; the registry is
   asked again behind. `name@sha256:...` pins an image.
 
@@ -48,7 +55,9 @@ cd jerboa-sdk
 npm ci && npm run build       # needs rustup; the rest comes by itself
 npm run mirror                # a copy of the images the tests use, once
 npm test                      # real machines; or npm test -- NAME...
+npm run test:units            # the pieces, and what seldom goes wrong
 npm run test:faults           # a registry that fails
+npm run test:package          # the package, installed in a project
 ```
 
 `kernel/` is the kernel's repository at the commit the SDK works with. To
@@ -56,13 +65,14 @@ move it, `git -C kernel fetch origin && git -C kernel checkout COMMIT`,
 build, run the tests and commit it.
 
 CI does the same on Linux, macOS and Windows and on Bun, and adds up the coverage
-of all but the last (`scripts/coverage.mjs`). `scripts/coverage.json` is the least it
-accepts: it only goes up, to 100. `example/` is a shop on Postgres, Redis and
+of all but the last (`scripts/coverage.mjs`). It has to be of every line, branch
+and function. `example/` is a shop on Postgres, Redis and
 Mailpit.
 
 Every night, for longer than a change can wait (`nightly.yml`):
 
 ```sh
+node test/run.mjs .work/mirror test/package.mjs clients   # the usual clients of databases
 node test/images.mjs ../jerboa-images      # every version of every image, from the live registry
 node test/power.mjs postgres 5             # power cuts while it writes, for 5 minutes
 node test/run.mjs .work/mirror test/starts.mjs traefik 500
@@ -80,4 +90,5 @@ What fails says how to have it again: a seed, or the number of a case.
 
 Apache-2.0. The kernel is linked with
 [kwemu](https://github.com/pithings/unkernel), which is GPL-2.0-or-later: it
-is downloaded and built, unmodified, and is no part of this repository.
+is downloaded and built, unmodified, and is no part of this repository. The
+package has both in one file, which is under the GPL as a whole (`NOTICE`).

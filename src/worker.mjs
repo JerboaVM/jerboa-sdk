@@ -30,7 +30,6 @@ const { ref, options, modules, place, name } = workerData;
 const network = new Peers(place, name);
 const post = (type, value) => parentPort.postMessage({ type, value });
 let machine;
-let ended = false; // asked to stop before it was up
 /**
  * Ends this thread, which is not left to index.mjs: ended from outside while
  * it begins to decompress, Node 24 takes the whole program with it.
@@ -40,11 +39,9 @@ const leave = () => process.exit();
 const asks = {
   peer: (peer) => network.add(peer),
   serves: ({ port, ms }) => machine.serves(port, ms),
-  stop: (graceMs) => {
-    if (machine) machine.stop(graceMs);
-    else ended = true;
-  },
-  // Before it is up there is nothing of it to end but the thread.
+  // Before it is up nobody has used it: there is nothing to end but the
+  // thread, and what it keeps goes through that as through a power cut.
+  stop: (graceMs) => (machine ? machine.stop(graceMs) : leave()),
   kill: () => (machine ? machine.kill() : leave()),
   leave: () => leave(),
 };
@@ -65,10 +62,8 @@ try {
     network,
     onrouter: (deliver) => (router = deliver),
     onlog: (text) => post("log", text),
-    onports: () => machine && post("ports", machine.ports),
   });
   post("up", { digest: machine.digest, memory: machine.memory, ports: machine.ports });
-  if (ended) machine.kill();
   const { code, error, stats } = await machine.exited;
   post("exited", { code, error: error && pack(error), stats });
 } catch (error) {

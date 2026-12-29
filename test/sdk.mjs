@@ -237,6 +237,7 @@ const tests = {
       };
       assert.ok(await ask(probe, "http://web/"), "a machine by its name");
       assert.ok(await ask(probe, `http://${web.network.ip}/`), "a machine by its address");
+      assert.ok(await ask(probe, "http://probe:9115/"), "itself by its name");
       assert.ok(await ask(probe, "https://example.com/"), "the Internet, allowed");
       assert.ok(await ask(shut, "http://web/"), "a machine by its name, without the Internet");
       assert.ok(!(await ask(shut, "https://example.com/")), "the Internet, not allowed");
@@ -289,13 +290,14 @@ const tests = {
   async udp() {
     const network = new Network();
     const forward = (to) => ({ "/etc/coredns/Corefile": `.:53 {\n  forward . ${to} {\n    prefer_udp\n  }\n  log\n}\n` });
-    const files = { "/etc/coredns/Corefile": "own.test:53 {\n  hosts {\n    192.0.2.7 there.own.test\n  }\n}\n.:53 {\n  forward . 1.1.1.1\n}\n" };
+    const files = { "/etc/coredns/Corefile": "first:53 last:53 {\n  forward . 10.0.2.3\n}\nown.test:53 {\n  hosts {\n    192.0.2.7 there.own.test\n  }\n}\n.:53 {\n  forward . 1.1.1.1\n}\n" };
     const last = await run("coredns", { network, name: "last", ports: ["53/udp"], files, outbound: true });
     const first = await run("coredns", { network, name: "first", ports: ["53/udp"], files: forward(last.network.ip) });
     const shut = await run("coredns", { ports: ["53/udp"], files: forward("1.1.1.1") });
     try {
       assert.deepEqual(await lookup(first.address("53/udp"), "there.own.test"), ["192.0.2.7"]);
       assert.ok((await lookup(first.address("53/udp"), "example.com")).length, "the Internet, through another machine");
+      for (const vm of [first, last]) assert.deepEqual(await lookup(last.address("53/udp"), vm.name), [vm.network.ip], "the name server of the network");
       assert.deepEqual(await lookup(shut.address("53/udp"), "example.com").catch(() => []), [], "the Internet, not allowed");
     } finally {
       await Promise.all([first, last, shut].map((vm) => vm.stop()));
@@ -375,6 +377,16 @@ const tests = {
     assert.ok(size === 16 * 2 ** 30 && blocks * 512 < 2 ** 30, `a volume of ${size} bytes takes ${blocks * 512}`);
     await fails(run("qdrant", { ports, data: { "/other": folder } }), "DATA_INCOMPATIBLE", /it keeps \/var\/lib\/qdrant\/storage, not \/other/);
 
+    // Redis, with the configuration that README.md tells.
+    const kept = path.join(temporary(), "redis");
+    const start = () => run("redis", { ports: [6379], data: { "/data": kept }, files: { "/etc/redis/redis.conf": "bind 0.0.0.0\nprotected-mode no\ndir /data\nappendonly yes\nappendfsync always\n" } });
+    const first = await start();
+    assert.equal(String(await talk(first.address(6379), command("SET", "a", "kept"), 5)), "+OK\r\n");
+    await first.kill();
+    const second = await start();
+    assert.equal(String(await talk(second.address(6379), command("GET", "a"), 10)), "$4\r\nkept\r\n");
+    await second.stop();
+
     // Folders that are not the SDK's are left as they are.
     const mine = temporary();
     fs.writeFileSync(path.join(mine, "notes.txt"), "mine");
@@ -412,8 +424,34 @@ const tests = {
     await assert.rejects(query(vm, "two", "select 1"), { code: "28P01" });
     await vm.stop();
     await fails(run(`postgres:${newest}`, { ports, env, data: folder }), "DATA_INCOMPATIBLE", /pg_dump/);
+    // Cut right before it was noted that it was set up: it is as it was.
+    const note = path.join(folder, "volume.json");
+    fs.writeFileSync(note, JSON.stringify({ ...JSON.parse(fs.readFileSync(note, "utf8")), initialized: false }));
     vm = await run(`postgres:${older}`, { ports, env, data: folder });
     await query(vm, "one", "select * from t");
+    await vm.stop();
+    assert.equal(JSON.parse(fs.readFileSync(note, "utf8")).initialized, true);
+    // On a network, without a port or a password, it is up once it answers.
+    vm = await run("postgres", { network: new Network() });
+    assert.deepEqual([vm.ports, vm.state], [[], "running"]);
+    await vm.stop();
+  },
+
+  // MySQL makes its accounts before it listens, and only the first time.
+  async mysql() {
+    const folder = path.join(temporary(), "my");
+    const env = { MYSQL_ROOT_PASSWORD: "r'oot", MYSQL_USER: "shop", MYSQL_PASSWORD: "one", MYSQL_DATABASE: "shop" };
+    const start = () => run("mysql", { ports: [3306], env, data: folder });
+    const greeting = async (vm) => String(await talk(vm.address(3306), "", 5));
+    let vm = await start();
+    assert.match(await greeting(vm), /8\.4\.\d+/);
+    assert.ok(!vm.logs.includes(env.MYSQL_ROOT_PASSWORD), "the password is in the output");
+    await vm.kill();
+    assert.equal(JSON.parse(fs.readFileSync(path.join(folder, "volume.json"), "utf8")).initialized, true);
+    vm = await start();
+    assert.match(await greeting(vm), /8\.4\.\d+/);
+    assert.equal((await vm.stop()).code, 0);
+    vm = await run("mysql", { ports: [3306] });
     await vm.stop();
   },
 

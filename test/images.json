@@ -5,6 +5,9 @@
   "coredns:latest": {
     "index": "sha256:c52b064806a3953e0ca5b2bf7969a06e02aa3885530923bd6bd864fc7768178b"
   },
+  "mysql:latest": {
+    "index": "sha256:8c7d167e57980d9bae970bd4e07c3d74f74dce005f05a35dd82db476380d4a7b"
+  },
   "nginx:latest": {
     "index": "sha256:9f130bab1f5d4aa6802cc32fab51e6484fb83a5014ead628abeaf1c35185f2ad"
   },
